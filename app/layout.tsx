@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import './globals.css';
 import { SiteGate } from './components/MaintenanceGates';
 import MaintenanceWatcher from './components/MaintenanceWatcher';

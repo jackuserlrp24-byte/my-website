@@ -4,10 +4,7 @@ const redirectUri = process.env.DISCORD_REDIRECT_URI || 'https://centraloperatio
 const canonicalHost = new URL(redirectUri).host;
 const twinHost = canonicalHost.startsWith('www.') ? canonicalHost.slice(4) : `www.${canonicalHost}`;
 
-const nextConfig = {
-  // Edge runtime setting for Cloudflare
-  runtime: 'edge',
-
+const nextConfig: NextConfig = {
   experimental: { serverActions: { bodySizeLimit: '5mb' } },
   async redirects() {
     return [
@@ -30,6 +27,6 @@ const nextConfig = {
       },
     ],
   },
-} as any;
+};
 
 export default nextConfig;
