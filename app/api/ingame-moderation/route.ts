@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
+import { timingSafeEqual } from '@/lib/edge-crypto';
 import { supabaseAdmin } from '@/lib/portal';
 import { banDmPayload, postMessage, sendDm } from '@/lib/discord';
 import { moderationLogChannel } from '@/lib/training-config';
@@ -14,8 +14,8 @@ const COLOURS: Record<string, number> = { WARN: 16705372, KICK: 15105570, BAN: 1
 function authorised(req: Request): boolean {
   const secret = process.env.FIVEM_MOD_SECRET;
   if (!secret) return false;
-  const given = Buffer.from(req.headers.get('authorization') ?? '');
-  const expected = Buffer.from(`Bearer ${secret}`);
+  const given = req.headers.get('authorization') ?? '';
+  const expected = `Bearer ${secret}`;
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 

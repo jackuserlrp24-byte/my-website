@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
+import { timingSafeEqual } from '@/lib/edge-crypto';
 import { getSchedule, runScheduleEffects } from '@/lib/maintenance-schedule';
 import { getGuildMember } from '@/lib/discord';
 import { FIVEM_MAINTENANCE_BYPASS_ROLE_IDS, SCHEDULE_FIVEM_MESSAGE, schedulePhase } from '@/lib/maintenance-config';
@@ -15,8 +15,8 @@ export const dynamic = 'force-dynamic';
 function authorised(req: Request): boolean {
   const secret = process.env.FIVEM_MOD_SECRET;
   if (!secret) return false;
-  const given = Buffer.from(req.headers.get('authorization') ?? '');
-  const expected = Buffer.from(`Bearer ${secret}`);
+  const given = req.headers.get('authorization') ?? '';
+  const expected = `Bearer ${secret}`;
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 

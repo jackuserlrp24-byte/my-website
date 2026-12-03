@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
+import { timingSafeEqual } from '@/lib/edge-crypto';
 import { supabaseAdmin } from '@/lib/portal';
 
 export const dynamic = 'force-dynamic';
@@ -9,7 +9,7 @@ function authed(req: NextRequest) {
   const key = process.env.MDT_API_KEY;
   const got = req.headers.get('x-mdt-key') ?? '';
   if (!key || got.length !== key.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(key));
+  return timingSafeEqual(got, key);
 }
 
 const ID = /^\d{15,25}$/;
