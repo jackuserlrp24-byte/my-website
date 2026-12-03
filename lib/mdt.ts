@@ -1,5 +1,4 @@
 // Shared helpers for the MDT-linked pages (Incidents, PNC, E-Forms).
-import { safeEqualStrings } from '@/lib/edge-crypto';
 
 export interface MdtRemark { stamp?: string; by?: string; text?: string; system?: boolean }
 export interface MdtOfficer { callsign?: string; name?: string; status?: string }
@@ -40,11 +39,29 @@ export function pncSearchText(kind: 'person' | 'vehicle', d: Record<string, any>
   return [d.last, d.first, digitsOnly(d.dob), d.identId, d.id].join(' ').toLowerCase();
 }
 
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
 /** The API key the game uses. Set MDT_API_KEY in Vercel and the same value in server.cfg (comdt_web_key). */
-export function validMdtKey(given: string | null): boolean {
+export async function validMdtKey(given: string | null): Promise<boolean> {
   const want = process.env.MDT_API_KEY;
   if (!want || !given) return false;
-  return safeEqualStrings(given, want);
+  try {
+    const enc = new TextEncoder();
+    const digestA = await crypto.subtle.digest('SHA-256', enc.encode(given));
+    const digestB = await crypto.subtle.digest('SHA-256', enc.encode(want));
+    const hexA = Array.from(new Uint8Array(digestA)).map(b => b.toString(16).padStart(2, '0')).join('');
+    const hexB = Array.from(new Uint8Array(digestB)).map(b => b.toString(16).padStart(2, '0')).join('');
+    return constantTimeEquals(hexA, hexB);
+  } catch {
+    return false;
+  }
 }
 
 export const EFORM_STATUS: Record<string, [string, string]> = {

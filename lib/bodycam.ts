@@ -1,4 +1,3 @@
-import { hmacSha256, timingSafeEqual, toHex } from '@/lib/edge-crypto';
 import { supabaseAdmin } from '@/lib/portal';
 
 export const BODYCAM_BUCKET = 'bodycam';
@@ -15,31 +14,52 @@ export const CORS_HEADERS: Record<string, string> = {
 };
 
 const secret = () => process.env.BODYCAM_API_SECRET || '';
-const hmac = (payload: string) => toHex(hmacSha256(secret(), payload));
 
-function safeEqual(a: string, b: string) {
-  return timingSafeEqual(a, b);
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+async function computeHmac(payload: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret()),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
+  return Array.from(new Uint8Array(signature))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 /** Server-to-server check: the FiveM server sends the shared secret. */
-export function serverAuthorised(req: Request) {
+export async function serverAuthorised(req: Request): Promise<boolean> {
   const s = secret();
   const given = req.headers.get('x-bodycam-secret') || '';
-  return !!s && safeEqual(given, s);
+  return !!s && constantTimeEquals(given, s);
 }
 
 /** Short-lived upload token for ONE incident (given to the officer's NUI). */
-export function signUploadToken(incidentId: string, ttlMs = 15 * 60_000) {
+export async function signUploadToken(incidentId: string, ttlMs = 15 * 60_000): Promise<string> {
   const payload = `${incidentId}.${Date.now() + ttlMs}`;
-  return `${payload}.${hmac(payload)}`;
+  const sig = await computeHmac(payload);
+  return `${payload}.${sig}`;
 }
 
-export function verifyUploadToken(req: Request, incidentId: string) {
+export async function verifyUploadToken(req: Request, incidentId: string): Promise<boolean> {
   if (!secret()) return false;
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   const [id, exp, sig] = token.split('.');
   if (!id || !exp || !sig || id !== incidentId) return false;
-  if (!safeEqual(sig, hmac(`${id}.${exp}`))) return false;
+  const expectedSig = await computeHmac(`${id}.${exp}`);
+  if (!constantTimeEquals(sig, expectedSig)) return false;
   return Number(exp) > Date.now();
 }
 
