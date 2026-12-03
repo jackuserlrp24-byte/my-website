@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import { hmacSha256, timingSafeEqual, toHex } from '@/lib/edge-crypto';
 import { supabaseAdmin } from '@/lib/portal';
 
 export const BODYCAM_BUCKET = 'bodycam';
@@ -15,12 +15,10 @@ export const CORS_HEADERS: Record<string, string> = {
 };
 
 const secret = () => process.env.BODYCAM_API_SECRET || '';
-const hmac = (payload: string) => crypto.createHmac('sha256', secret()).update(payload).digest('hex');
+const hmac = (payload: string) => toHex(hmacSha256(secret(), payload));
 
 function safeEqual(a: string, b: string) {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
+  return timingSafeEqual(a, b);
 }
 
 /** Server-to-server check: the FiveM server sends the shared secret. */

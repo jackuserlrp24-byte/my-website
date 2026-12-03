@@ -1,5 +1,5 @@
 // Shared helpers for the MDT-linked pages (Incidents, PNC, E-Forms).
-import { createHash, timingSafeEqual } from 'crypto';
+import { safeEqualStrings } from '@/lib/edge-crypto';
 
 export interface MdtRemark { stamp?: string; by?: string; text?: string; system?: boolean }
 export interface MdtOfficer { callsign?: string; name?: string; status?: string }
@@ -44,9 +44,7 @@ export function pncSearchText(kind: 'person' | 'vehicle', d: Record<string, any>
 export function validMdtKey(given: string | null): boolean {
   const want = process.env.MDT_API_KEY;
   if (!want || !given) return false;
-  const a = createHash('sha256').update(given).digest();
-  const b = createHash('sha256').update(want).digest();
-  return timingSafeEqual(a, b);
+  return safeEqualStrings(given, want);
 }
 
 export const EFORM_STATUS: Record<string, [string, string]> = {

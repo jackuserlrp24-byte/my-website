@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { fromBase64Url, hmacSha256, timingSafeEqual, toBase64Url, utf8Decode, utf8Encode } from '@/lib/edge-crypto';
 
 /**
  * Signed session tokens.
@@ -21,13 +21,13 @@ function getSecret(): string {
   return secret;
 }
 
-function sign(body: string): Buffer {
-  return createHmac('sha256', getSecret()).update(body).digest();
+function sign(body: string): Uint8Array {
+  return hmacSha256(getSecret(), body);
 }
 
 export function signSession(payload: object): string {
-  const body = Buffer.from(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE })).toString('base64url');
-  return `${body}.${sign(body).toString('base64url')}`;
+  const body = toBase64Url(utf8Encode(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE })));
+  return `${body}.${toBase64Url(sign(body))}`;
 }
 
 /** Returns the payload if the signature is valid and the token has not expired, otherwise null. Never throws. */
@@ -37,11 +37,11 @@ export function verifySession<T = DiscordSessionUser>(token: string | undefined 
     const dot = token.indexOf('.');
     if (dot < 1) return null;
     const body = token.slice(0, dot);
-    const given = Buffer.from(token.slice(dot + 1), 'base64url');
+    const given = fromBase64Url(token.slice(dot + 1));
     const expected = sign(body);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
 
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    const payload = JSON.parse(utf8Decode(fromBase64Url(body)));
     if (!payload || typeof payload !== 'object') return null;
     if (typeof payload.exp !== 'number' || payload.exp < Date.now() / 1000) return null;
     if (typeof payload.id !== 'string' || !payload.id) return null;
