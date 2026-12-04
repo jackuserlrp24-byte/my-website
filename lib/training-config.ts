@@ -44,6 +44,10 @@ export const hasRoleId = (roles: string[], id: string) => !!id && roles.includes
 // DISCORD_LAS_GOLD_COMMAND_ROLE_ID in Vercel overrides it.
 export const LAS_GOLD_ROLE_ID = process.env.DISCORD_LAS_GOLD_COMMAND_ROLE_ID || '1545762280199688252';
 
+// Civilian (CIV) recruitment: the application status message and every CIV application / decision log post here
+// (recruitment-opportunities). DISCORD / PORTAL_CIV_APPLICATIONS_CHANNEL_ID in Vercel overrides it.
+export const CIV_APPLICATIONS_CHANNEL_ID = process.env.PORTAL_CIV_APPLICATIONS_CHANNEL_ID || '1578530702687866890';
+
 // Voice channel people wait in before a training starts.
 export const TRAINING_VC_ID = process.env.DISCORD_TRAINING_VC_ID || '1497557910283223266';
 

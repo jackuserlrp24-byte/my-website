@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import LocalTime from '@/app/components/LocalTime';
 import type { ActionResult, Division, DivisionApplication } from '@/lib/portal-types';
-import { decideApplication, setDivisionDeadline, setDivisionLink, setDivisionStatus } from '@/app/dashboard/divisions/actions';
+import { addDivision, decideApplication, removeDivision, setDivisionDeadline, setDivisionLink, setDivisionStatus } from '@/app/dashboard/divisions/actions';
 import { formatCloseDate } from '@/lib/london-time';
 
 const inputClass =
@@ -16,13 +16,14 @@ interface Props {
   accent: string;
   userName: string;
   rosterHref?: string;
+  addDepartment?: string; // when set, command can add / remove applications for this department (CIV)
   divisions: Division[];
   pending: DivisionApplication[];
   reviewed: DivisionApplication[];
   loadError: string | null;
 }
 
-export default function DepartmentCommandClient({ title, short, accent, userName, rosterHref, divisions, pending, reviewed, loadError }: Props) {
+export default function DepartmentCommandClient({ title, short, accent, userName, rosterHref, addDepartment, divisions, pending, reviewed, loadError }: Props) {
   const [busy, startTransition] = useTransition();
   const [result, setResult] = useState<ActionResult | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -38,6 +39,7 @@ export default function DepartmentCommandClient({ title, short, accent, userName
     });
   }
 
+  const [adding, setAdding] = useState(false);
   const openCount = divisions.filter((d) => d.status === 'open').length;
 
   return (
@@ -84,7 +86,65 @@ export default function DepartmentCommandClient({ title, short, accent, userName
 
       {/* Recruitment divisions */}
       <section className="flex flex-col gap-2">
-        <h3 className="text-[11px] text-neutral-400 uppercase tracking-widest">Recruitment</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] text-neutral-400 uppercase tracking-widest">Recruitment</h3>
+          {addDepartment && (
+            <button
+              onClick={() => setAdding((v) => !v)}
+              className="px-3 py-1.5 bg-[#5865F2] hover:bg-[#4752c4] text-white text-[10px] uppercase tracking-wider cursor-pointer"
+            >
+              {adding ? 'Cancel' : '+ New application'}
+            </button>
+          )}
+        </div>
+        {addDepartment && adding && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = e.currentTarget;
+              const fd = new FormData(form);
+              run(() => addDivision(fd), () => {
+                form.reset();
+                setAdding(false);
+              });
+            }}
+            className="bg-neutral-900 border border-neutral-800 p-5 grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
+            <input type="hidden" name="department" value={addDepartment} />
+            <div>
+              <label className="block text-[11px] text-neutral-400 mb-1">Application name</label>
+              <input name="name" required maxLength={80} placeholder="e.g. Trained Civilian" className={inputClass} />
+            </div>
+            <div>
+              <label className="block text-[11px] text-neutral-400 mb-1">Application link (https)</label>
+              <input name="link" type="url" placeholder="https://docs.google.com/forms/..." className={`${inputClass} select-text`} />
+            </div>
+            <div>
+              <label className="block text-[11px] text-neutral-400 mb-1">Closes on (optional)</label>
+              <input name="closesOn" type="date" className={`${inputClass} select-text`} />
+            </div>
+            <div>
+              <label className="block text-[11px] text-neutral-400 mb-1">Discord role given when accepted (optional role ID)</label>
+              <input name="roleId" placeholder="Right click the role > Copy Role ID" className={`${inputClass} select-text`} />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-neutral-400 mb-1">Description (optional)</label>
+              <input name="description" maxLength={300} className={inputClass} />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-neutral-300">
+              <input type="checkbox" name="openNow" defaultChecked /> Open it straight away
+            </label>
+            <div className="md:text-right">
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] uppercase tracking-wider cursor-pointer"
+              >
+                {busy ? 'Adding...' : 'Add application'}
+              </button>
+            </div>
+          </form>
+        )}
         <div className="bg-neutral-900 border border-neutral-800 divide-y divide-neutral-800">
           {divisions.length === 0 && <p className="px-5 py-4 text-xs text-neutral-500">No recruitment divisions found.</p>}
           {divisions.map((d) => {
@@ -128,6 +188,17 @@ export default function DepartmentCommandClient({ title, short, accent, userName
                     >
                       {isOpen ? 'Close' : 'Open'}
                     </button>
+                    {addDepartment && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          if (window.confirm(`Remove "${d.name}"? This can't be undone.`)) run(() => removeDivision(d.id));
+                        }}
+                        className="px-2.5 py-1 border border-red-500/30 hover:bg-red-500/10 text-red-400 text-[10px] uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    )}
                     <span
                       className={`w-[68px] text-center px-2 py-0.5 text-[10px] font-bold border ${
                         isOpen ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-red-400 bg-red-500/10 border-red-500/30'

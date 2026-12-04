@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/portal';
 import { DIVISIONS_CHANNEL_ID, deleteMessage, editMessage, postMessage } from '@/lib/discord';
-import { divisionsMaintenancePayload, divisionsPayload } from '@/lib/embeds';
+import { civApplicationsPayload, divisionsMaintenancePayload, divisionsPayload } from '@/lib/embeds';
+import { CIV_APPLICATIONS_CHANNEL_ID } from '@/lib/training-config';
 import { getMaintenance } from '@/lib/maintenance';
 import type { Division } from '@/lib/portal-types';
 
@@ -11,7 +12,33 @@ const SETTING_KEY = 'divisions_message';
  * Discord message in place. If there is no message yet (or it was deleted),
  * a new one is posted and remembered.
  */
+/** Edits the saved status message in place, or posts a new one (and remembers it) if it is missing. */
+async function syncStatusMessage(settingKey: string, channelId: string, payload: object): Promise<boolean> {
+  const { data: setting } = await supabaseAdmin.from('portal_settings').select('value').eq('key', settingKey).maybeSingle();
+  const [savedChannel, savedMessage] = (setting?.value ?? '').split(':');
+  if (savedMessage && savedChannel === channelId) {
+    if (await editMessage(savedChannel, savedMessage, payload)) return true;
+  }
+  const messageId = await postMessage(channelId, payload);
+  if (!messageId) return false;
+  if (savedMessage && savedChannel && savedChannel !== channelId) await deleteMessage(savedChannel, savedMessage);
+  await supabaseAdmin.from('portal_settings').upsert({ key: settingKey, value: `${channelId}:${messageId}`, updated_at: new Date().toISOString() });
+  return true;
+}
+
 export async function syncDivisionsEmbed(): Promise<boolean> {
+  const main = await syncMainDivisionsEmbed();
+  // Civilian applications have their own status message in the recruitment-opportunities channel. Never blocks the main one.
+  try {
+    const { data: civ } = await supabaseAdmin.from('divisions').select('*').eq('department', 'CIV').order('sort_order', { ascending: true });
+    await syncStatusMessage('civ_divisions_message', CIV_APPLICATIONS_CHANNEL_ID, civApplicationsPayload((civ ?? []) as Division[]));
+  } catch (err) {
+    console.error('CIV status message sync failed:', err);
+  }
+  return main;
+}
+
+async function syncMainDivisionsEmbed(): Promise<boolean> {
   const { data: divisions } = await supabaseAdmin
     .from('divisions')
     .select('*')

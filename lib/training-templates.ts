@@ -12,6 +12,17 @@ export interface TrainingTemplate {
 
 export const TRAINING_TEMPLATES: TrainingTemplate[] = [
   {
+    key: 'trained-civilian',
+    name: 'Trained Civilian',
+    title: 'Trained Civilian Training',
+    durationMins: 60,
+    requiresIpp: false,
+    requiredRoleKeys: [],
+    vcLabel: 'Trained Civilian',
+    description:
+      '**Central Operations – Trained Civilian - Training**\n\nBefore attending your Trained Civilian training, please make sure you meet all the requirements below.\n\n**Requirements:**\n\n**1. Working Microphone**\nYou must have a working microphone so you can communicate throughout the training.\n\n**2. Completed Application**\nYou must have submitted a Trained Civilian application before attending.\n\n**3. Arrive 5 Minutes Early**\nYou must be in the waiting area at least 5 minutes before the scheduled training starts.\n\n**Please Note:** Failure to meet these requirements may result in you being unable to take part in the training. (Any issues message me directly)',
+  },
+  {
     key: 'ced',
     name: 'CED Training',
     title: 'CED Training',

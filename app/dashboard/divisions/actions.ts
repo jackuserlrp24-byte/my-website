@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { getPortalUser, supabaseAdmin } from '@/lib/portal';
 import { addGuildRole, applicationsLogChannel, logEmbed } from '@/lib/discord';
-import { GOLD_MANAGED_DEPARTMENTS, canManageLasDepartment } from '@/lib/departments';
+import { GOLD_MANAGED_DEPARTMENTS, canManageCivDepartment, canManageLasDepartment } from '@/lib/departments';
 import { GOLD_ROLE_ID } from '@/lib/training-config';
 import { syncDivisionsEmbed } from '@/lib/divisions-sync';
 import { closeExpiredDivisions } from '@/lib/division-deadlines';
@@ -15,6 +15,7 @@ const fail = (message: string): ActionResult => ({ ok: false, message });
 function canManage(user: NonNullable<Awaited<ReturnType<typeof getPortalUser>>>, department: string | null | undefined) {
   if (user.isManagement) return true;
   if (canManageLasDepartment(user.roles, department)) return true; // LAS Gold Command + developers: LAS / Control only
+  if (canManageCivDepartment(user.roles, department)) return true; // Civilian command role: CIV only
   return !!department && GOLD_MANAGED_DEPARTMENTS.includes(department) && !!GOLD_ROLE_ID && user.roles.includes(GOLD_ROLE_ID);
 }
 
@@ -53,7 +54,7 @@ export async function setDivisionLink(divisionId: string, url: string): Promise<
   const user = await getPortalUser();
   if (!user) return fail('Please log in again.');
   const { data: linkTarget } = await supabaseAdmin.from('divisions').select('department').eq('id', divisionId).maybeSingle();
-  if (!user.isCommand && !user.isManagement && !canManageLasDepartment(user.roles, linkTarget?.department)) {
+  if (!user.isCommand && !user.isManagement && !canManageLasDepartment(user.roles, linkTarget?.department) && !canManageCivDepartment(user.roles, linkTarget?.department)) {
     return fail('You do not have permission to edit application links.');
   }
 
@@ -228,4 +229,77 @@ export async function decideApplication(
   revalidatePath('/dashboard/divisions');
   revalidatePath('/dashboard/command', 'layout');
   return { ok: true, message: `Application ${decision}.${roleNote}` };
+}
+
+// Departments whose recruitment can be added to / removed from the command panel by hand.
+const EDITABLE_DEPARTMENTS = ['CIV'];
+
+/** Command: add a new application (e.g. "Trained Civilian") to a department's command panel. */
+export async function addDivision(formData: FormData): Promise<ActionResult> {
+  const user = await getPortalUser();
+  if (!user) return fail('Please log in again.');
+
+  const department = field(formData, 'department', 20).toUpperCase();
+  if (!EDITABLE_DEPARTMENTS.includes(department)) return fail('Applications can only be added to the Civilian panel.');
+  if (!canManage(user, department)) return fail('You do not have permission to add applications here.');
+
+  const name = field(formData, 'name', 80);
+  const link = field(formData, 'link', 500);
+  const description = field(formData, 'description', 300);
+  const closesOn = field(formData, 'closesOn', 10);
+  const roleId = field(formData, 'roleId', 25).replace(/[<@&>]/g, '');
+  const openNow = formData.get('openNow') === 'on';
+
+  if (!name) return fail('Give the application a name.');
+  if (link && !/^https:\/\//i.test(link)) return fail('The link must start with https://');
+  if (closesOn && !/^\d{4}-\d{2}-\d{2}$/.test(closesOn)) return fail('Pick a valid closing date.');
+  if (closesOn && closesOn < londonToday()) return fail('That closing date has already passed.');
+  if (roleId && !/^\d{17,20}$/.test(roleId)) return fail('The Discord role ID must be a number (right click the role > Copy Role ID).');
+
+  const { data: existing } = await supabaseAdmin.from('divisions').select('name, sort_order').eq('department', department);
+  if ((existing ?? []).some((d) => String(d.name).toLowerCase() === name.toLowerCase())) return fail('There is already an application with that name.');
+  const sortOrder = Math.max(0, ...(existing ?? []).map((d) => Number(d.sort_order) || 0)) + 1;
+
+  const { error } = await supabaseAdmin.from('divisions').insert({
+    id: crypto.randomUUID(),
+    name,
+    department,
+    description: description || null,
+    sort_order: sortOrder,
+    status: openNow ? 'open' : 'closed',
+    application_url: link || null,
+    closes_on: closesOn || null,
+    discord_role_id: roleId || null,
+    updated_by: user.name,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) {
+    console.error('Division insert failed:', error);
+    return fail(`Could not add the application: ${error.message}`);
+  }
+
+  const synced = await syncDivisionsEmbed();
+  revalidatePath('/dashboard/divisions');
+  revalidatePath('/dashboard/command', 'layout');
+  return { ok: true, message: `${name} added and ${openNow ? 'OPEN' : 'closed'}.${synced ? '' : ' Discord embed could not be updated (check the bot token and channel permissions).'}` };
+}
+
+/** Command: remove an application that was added by mistake. Refused once it has received applications - close it instead. */
+export async function removeDivision(divisionId: string): Promise<ActionResult> {
+  const user = await getPortalUser();
+  if (!user) return fail('Please log in again.');
+  const { data: target } = await supabaseAdmin.from('divisions').select('name, department').eq('id', divisionId).maybeSingle();
+  if (!target || !EDITABLE_DEPARTMENTS.includes(target.department)) return fail('That application cannot be removed.');
+  if (!canManage(user, target.department)) return fail('You do not have permission to remove applications here.');
+
+  const { count } = await supabaseAdmin.from('division_applications').select('id', { count: 'exact', head: true }).eq('division_id', divisionId);
+  if (count && count > 0) return fail(`${target.name} has ${count} application${count === 1 ? '' : 's'} on file, so it can't be removed. Close it instead.`);
+
+  const { error } = await supabaseAdmin.from('divisions').delete().eq('id', divisionId);
+  if (error) return fail('Could not remove that application.');
+
+  const synced = await syncDivisionsEmbed();
+  revalidatePath('/dashboard/divisions');
+  revalidatePath('/dashboard/command', 'layout');
+  return { ok: true, message: `${target.name} removed.${synced ? '' : ' (Discord embed could not be updated.)'}` };
 }

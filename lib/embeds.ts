@@ -94,7 +94,7 @@ export function trainingPayload(t: Training, divisionName?: string | null) {
 }
 
 // Services left out of the Discord status embed (they still exist in the portal).
-const HIDDEN_FROM_EMBED = ['LAS', 'LFB', 'CONTROL'];
+const HIDDEN_FROM_EMBED = ['LAS', 'LFB', 'CONTROL', 'CIV'];
 
 export function divisionsPayload(allDivisions: Division[]) {
   const divisions = allDivisions.filter((d) => !HIDDEN_FROM_EMBED.includes(d.department.toUpperCase()));
@@ -141,6 +141,35 @@ export function divisionsPayload(allDivisions: Division[]) {
         components: [{ type: 2, style: 5, label: 'Apply on Portal', url: `${PORTAL_URL}/dashboard/divisions` }],
       },
     ],
+  };
+}
+
+/** The Trained Civilian application status message (lives in the recruitment-opportunities channel). */
+export function civApplicationsPayload(all: Division[]) {
+  const divisions = all.filter((d) => d.department.toUpperCase() === 'CIV');
+  const open = divisions.filter((d) => d.status === 'open');
+  const closed = divisions.filter((d) => d.status === 'closed');
+  return {
+    embeds: [
+      {
+        title: 'CIVILIAN APPLICATION STATUS',
+        description: 'Click an OPEN application name to open its form. Only applications listed as OPEN are being accepted.',
+        color: open.length ? 5763719 : 15548997,
+        fields: [
+          {
+            name: `OPEN (${open.length})`,
+            value: open.length
+              ? open.map((d) => (d.application_url ? `**[${d.name}](${d.application_url})**` : `**${d.name}**`) + (d.closes_on ? ` - closes ${formatCloseDate(d.closes_on)}` : '')).join('\n')
+              : 'None currently open.',
+            inline: true,
+          },
+          { name: `CLOSED (${closed.length})`, value: closed.length ? closed.map((d) => d.name).join('\n') : 'None.', inline: true },
+        ],
+        footer: { text: 'Central Operations Portal - last updated' },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Apply on Portal', url: `${PORTAL_URL}/dashboard/divisions` }] }],
   };
 }
 

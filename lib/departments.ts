@@ -9,9 +9,11 @@ export const LAS_COMMAND_ROLE_ID = process.env.DISCORD_LAS_COMMAND_ROLE_ID || ''
 /** Everyone in LAS (optional). Lets ordinary LAS staff open the LAS portal. Set DISCORD_LAS_MEMBER_ROLE_ID in Vercel. */
 export const LAS_MEMBER_ROLE_ID = process.env.DISCORD_LAS_MEMBER_ROLE_ID || '';
 export const LFB_COMMAND_ROLE_ID = process.env.DISCORD_LFB_COMMAND_ROLE_ID || '';
+/** Civilian command (optional). Gold Command and management can always open the CIV suite. Set DISCORD_CIV_COMMAND_ROLE_ID in Vercel. */
+export const CIV_COMMAND_ROLE_ID = process.env.DISCORD_CIV_COMMAND_ROLE_ID || '';
 
 export interface CommandDepartment {
-  slug: 'las' | 'lfb';
+  slug: 'las' | 'lfb' | 'civ';
   title: string;
   short: string;
   /** `divisions.department` values managed from this command suite. Control recruitment is shared by both suites. */
@@ -42,10 +44,19 @@ export const COMMAND_DEPARTMENTS: Record<string, CommandDepartment> = {
     developersAllowed: false,
     accent: 'bg-amber-600',
   },
+  civ: {
+    slug: 'civ',
+    title: 'Civilian Command',
+    short: 'CIV',
+    divisionDepartments: ['CIV'],
+    commandRoleIds: [CIV_COMMAND_ROLE_ID].filter(Boolean),
+    developersAllowed: false,
+    accent: 'bg-sky-600',
+  },
 };
 
 /** Departments whose recruitment Gold Command may run (open/close, review applications). */
-export const GOLD_MANAGED_DEPARTMENTS = ['LAS', 'LFB', 'CONTROL'];
+export const GOLD_MANAGED_DEPARTMENTS = ['LAS', 'LFB', 'CONTROL', 'CIV'];
 
 const isDeveloper = (roles: string[]) => roles.some((r) => DEVELOPER_ROLE_IDS.includes(r));
 
@@ -67,3 +78,7 @@ export function canOpenDepartment(roles: string[], isManagement: boolean, dept: 
 export function canManageLasDepartment(roles: string[], department: string | null | undefined): boolean {
   return !!department && COMMAND_DEPARTMENTS.las.divisionDepartments.includes(department) && hasLasAccess(roles);
 }
+
+/** The civilian command role (optional env) can run CIV recruitment: open / close, links, deadlines, applications, new applications. */
+export const canManageCivDepartment = (roles: string[], department: string | null | undefined) =>
+  department === 'CIV' && COMMAND_DEPARTMENTS.civ.commandRoleIds.some((id) => roles.includes(id));

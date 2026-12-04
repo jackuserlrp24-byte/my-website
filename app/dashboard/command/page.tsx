@@ -38,6 +38,15 @@ export default async function CommandHubPage() {
       badgeColor: 'text-amber-400 bg-amber-500/10 border-amber-500/30'
     },
     {
+      title: 'Civilian Command',
+      subtitle: 'CIV',
+      description: 'Run Trained Civilian recruitment: add new applications, open or close them, set application links and review applications.',
+      href: '/dashboard/command/civ',
+      available: can('civ'),
+      accentColor: 'bg-sky-600',
+      badgeColor: 'text-sky-400 bg-sky-500/10 border-sky-500/30'
+    },
+    {
       title: 'Leave of Absence (LOA)',
       subtitle: 'ALL COMMAND',
       description: 'Submit an LOA. The portal checks it, authorises or declines it, adds [LOA] to your Discord name while you are away and logs it for command.',
@@ -68,7 +77,7 @@ export default async function CommandHubPage() {
       </div>
 
       {/* Department Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
         {departments.map((dept) => (
           <div 
             key={dept.href}

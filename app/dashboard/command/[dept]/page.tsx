@@ -47,12 +47,13 @@ export default async function DepartmentCommandPage({ params }: { params: Promis
       accent={dept.accent}
       userName={user.name}
       rosterHref={slug === 'las' ? '/dashboard/command/las/roster' : undefined}
+      addDepartment={slug === 'civ' ? 'CIV' : undefined}
       divisions={(divisionsRes.data ?? []) as Division[]}
       pending={(pendingRes.data ?? []) as DivisionApplication[]}
       reviewed={(reviewedRes.data ?? []) as DivisionApplication[]}
       loadError={
         divisionsRes.error
-          ? 'Could not load divisions. Run the latest supabase/full-setup.sql in Supabase (it adds the LAS / LFB / Control recruitment divisions).'
+          ? 'Could not load divisions. Run the latest supabase/full-setup.sql in Supabase (it adds the LAS / LFB / Control recruitment divisions). Civilian applications are added from this page.'
           : null
       }
     />

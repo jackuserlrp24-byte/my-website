@@ -1,4 +1,4 @@
-import { LOG_CHANNEL_ID } from '@/lib/training-config';
+import { CIV_APPLICATIONS_CHANNEL_ID, LOG_CHANNEL_ID } from '@/lib/training-config';
 import { PORTAL_URL } from '@/lib/portal';
 
 const API = 'https://discord.com/api/v10';
@@ -11,7 +11,9 @@ export const DIVISIONS_CHANNEL_ID = process.env.PORTAL_DIVISIONS_CHANNEL_ID || '
 // Every log goes to the one log channel (see LOG_CHANNEL_ID in lib/training-config.ts).
 export const APPLICATIONS_LOG_CHANNEL_ID = LOG_CHANNEL_ID;
 export const APPEAL_LOG_CHANNEL_ID = LOG_CHANNEL_ID;
-export const applicationsLogChannel = (_department?: string | null) => LOG_CHANNEL_ID;
+/** CIV (Trained Civilian) applications go to the recruitment-opportunities channel; everything else to the main log channel. */
+export const applicationsLogChannel = (department?: string | null) =>
+  String(department ?? '').toUpperCase() === 'CIV' ? CIV_APPLICATIONS_CHANNEL_ID : LOG_CHANNEL_ID;
 
 function headers() {
   return {
