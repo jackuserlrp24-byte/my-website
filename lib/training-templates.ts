@@ -1,6 +1,7 @@
 // Ready-to-send training templates. Edit the text freely - these just pre-fill the Post Training form.
 export interface TrainingTemplate {
   key: string;
+  department?: 'MET' | 'LAS' | 'LFB' | 'CIV'; // which trainer-panel section it shows in (default MET)
   name: string;
   title: string;
   durationMins: number;
@@ -13,6 +14,7 @@ export interface TrainingTemplate {
 export const TRAINING_TEMPLATES: TrainingTemplate[] = [
   {
     key: 'trained-civilian',
+    department: 'CIV',
     name: 'Trained Civilian',
     title: 'Trained Civilian Training',
     durationMins: 60,

@@ -27,7 +27,7 @@ export interface Training {
   attending_ids: string[]; // Discord IDs of everyone in `attending` (used to DM them on delays)
   unattending: string[]; // students who pressed "Can't make it"
   requires_ipp: boolean;
-  department?: 'MET' | 'LAS' | 'LFB'; // which trainer-panel section posted it
+  department?: 'MET' | 'LAS' | 'LFB' | 'CIV'; // which trainer-panel section posted it
   required_role_ids?: string[]; // roles needed to book on / join the room (empty = none beyond requires_ipp)
   vc_label?: string | null; // text used in the room name: "🚨 DND <label> Training 🚨"
   room_renamed?: boolean; // the room currently carries this training's DND name

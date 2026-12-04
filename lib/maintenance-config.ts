@@ -29,7 +29,7 @@ export const MAINTENANCE_PANELS = [
   { key: 'patrols', label: 'Patrols', path: '/dashboard/patrols' },
   { key: 'staff', label: 'Staff Panel', path: '/staff' },
   { key: 'appeals', label: 'Ban Appeals (staff dashboard)', path: '/dashboard/appeals' },
-  { key: 'trainer', label: 'Trainer Panel', path: '/dashboard/trainer' },
+  { key: 'trainer', label: 'Trainer Panel', path: '/trainer' },
   { key: 'command', label: 'Command (everything inside)', path: '/dashboard/command' },
   { key: 'command-met', label: 'Command: Metropolitan Police (old command page)', path: '/dashboard/command/met-police' },
   { key: 'command-las', label: 'Command: London Ambulance Service (LAS)', path: '/dashboard/command/las' },

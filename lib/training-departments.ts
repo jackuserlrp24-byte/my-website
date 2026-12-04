@@ -2,13 +2,14 @@
 // Kept free of imports from lib/portal.ts and lib/departments.ts on purpose (they import this file's neighbours).
 import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, SILVER_ROLE_ID, TRAINER_ROLE_ID } from '@/lib/training-config';
 
-export type TrainingDepartment = 'MET' | 'LAS' | 'LFB';
-export const TRAINING_DEPARTMENTS: TrainingDepartment[] = ['MET', 'LAS', 'LFB'];
+export type TrainingDepartment = 'MET' | 'LAS' | 'LFB' | 'CIV';
+export const TRAINING_DEPARTMENTS: TrainingDepartment[] = ['MET', 'LAS', 'LFB', 'CIV'];
 
 export const DEPARTMENT_LABELS: Record<TrainingDepartment, string> = {
   MET: 'Metropolitan Police',
   LAS: 'London Ambulance Service',
   LFB: 'London Fire Brigade',
+  CIV: 'Civilian',
 };
 
 /** Channel every training post goes to (the one you gave: 1546539630093013103). DISCORD_TRAININGS_CHANNEL_ID overrides it. */
@@ -17,7 +18,7 @@ export const TRAINING_POST_CHANNEL_ID = process.env.DISCORD_TRAININGS_CHANNEL_ID
 const ids = (...vals: (string | undefined)[]) => vals.filter((v): v is string => !!v);
 
 // Roles that let someone post / manage trainings for ONE department. Set the extra ones in Vercel:
-//   DISCORD_LAS_TRAINER_ROLE_ID, DISCORD_LFB_TRAINER_ROLE_ID (comma-separate several IDs if needed).
+//   DISCORD_LAS_TRAINER_ROLE_ID, DISCORD_LFB_TRAINER_ROLE_ID, DISCORD_CIV_TRAINER_ROLE_ID (comma-separate several IDs if needed).
 const envList = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const DEPT_TRAINER_ROLES: Record<TrainingDepartment, string[]> = {
@@ -25,6 +26,8 @@ const DEPT_TRAINER_ROLES: Record<TrainingDepartment, string[]> = {
   MET: ids(TRAINER_ROLE_ID, SILVER_ROLE_ID, BRONZE_ROLE_ID),
   LAS: ids(LAS_GOLD_ROLE_ID, process.env.DISCORD_LAS_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_LAS_TRAINER_ROLE_ID)),
   LFB: ids(process.env.DISCORD_LFB_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_LFB_TRAINER_ROLE_ID)),
+  // CIV: the civilian command role (same one that opens Civilian Command) + optional trainer-only roles.
+  CIV: ids(process.env.DISCORD_CIV_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_CIV_TRAINER_ROLE_ID)),
 };
 
 /**
