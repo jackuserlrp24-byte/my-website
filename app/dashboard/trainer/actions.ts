@@ -78,7 +78,7 @@ export async function requestRole(formData: FormData): Promise<ActionResult> {
     }
   }
 
-  revalidatePath('/dashboard/trainer');
+  revalidatePath('/dashboard/trainer', 'layout');
   if (saved === 0) return fail('Could not save the request. Have you run supabase/trainer-panel.sql?');
 
   const noun = saved === 1 ? 'role request' : 'role requests';
@@ -104,7 +104,7 @@ export async function decideRoleRequest(id: string, approve: boolean): Promise<A
     await editMessage(ROLE_REQUESTS_CHANNEL_ID, result.row.discord_message_id, roleRequestPayload(result.row, result.label, false));
   }
 
-  revalidatePath('/dashboard/trainer');
+  revalidatePath('/dashboard/trainer', 'layout');
   return { ok: true, message: result.message };
 }
 
@@ -210,7 +210,7 @@ export async function barFromTrainings(formData: FormData): Promise<ActionResult
     15548997
   );
 
-  revalidatePath('/dashboard/trainer');
+  revalidatePath('/dashboard/trainer', 'layout');
   revalidatePath('/dashboard/trainings');
   return {
     ok: true,
@@ -243,6 +243,6 @@ export async function liftTrainingBar(id: string): Promise<ActionResult> {
     5763719
   );
 
-  revalidatePath('/dashboard/trainer');
+  revalidatePath('/dashboard/trainer', 'layout');
   return { ok: true, message: `${data.target_name ?? data.discord_id} can book ${data.training_title ?? 'that training'} again.` };
 }

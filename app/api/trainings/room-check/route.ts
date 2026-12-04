@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/portal';
 import { getVoiceChannelId } from '@/lib/discord';
 import { markTrainingComplete } from '@/lib/training-complete';
-import { applyTrainingRoomName, restoreTrainingRoomName } from '@/lib/training-vc';
+import { applyTrainingRoomName, applyTrainingRoomStatus, restoreTrainingRoomName } from '@/lib/training-vc';
 import type { Training } from '@/lib/portal-types';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,8 @@ const EMPTY_FOR_MS = 2 * 60 * 1000; // the room must stay empty this long, so a 
 
 /**
  * Room names: shortly before a training starts its room becomes "🚨 DND <label> Training 🚨"; once the training is
- * over (completed, cancelled or past its end time) the old name is put back. Discord only allows a couple of renames
+ * over (completed, cancelled or past its end time) the old name is put back. When the instructor joins the room its
+ * voice status is set to the training title, and cleared again at the end. Discord only allows a couple of renames
  * per channel every 10 minutes, so this renames once at the start and once at the end.
  */
 async function syncRoomNames(now: number) {
@@ -31,15 +32,20 @@ async function syncRoomNames(now: number) {
     const busyRooms = new Set(active.map((t) => t.room_id as string));
 
     let renamed = 0;
+    let statusSet = 0;
     for (const t of active) {
-      if (t.room_renamed) continue;
-      if (await applyTrainingRoomName(t)) renamed++;
+      if (!t.room_renamed && (await applyTrainingRoomName(t))) renamed++;
+      // The instructor is in the room: show the training title as the voice status (once per training).
+      if (t.room_status_set === false && t.host_id) {
+        const where = await getVoiceChannelId(t.host_id);
+        if (where && where === t.room_id && (await applyTrainingRoomStatus(t))) statusSet++;
+      }
     }
 
     const { data: done } = await supabaseAdmin
       .from('trainings')
       .select('*')
-      .eq('room_renamed', true)
+      .or('room_renamed.eq.true,room_status_set.eq.true')
       .not('room_id', 'is', null);
     let restored = 0;
     for (const t of (done ?? []) as Training[]) {
@@ -47,10 +53,10 @@ async function syncRoomNames(now: number) {
       if (!over || busyRooms.has(t.room_id as string)) continue; // another training is already using this room
       if (await restoreTrainingRoomName(t)) restored++;
     }
-    return { renamed, restored };
+    return { renamed, statusSet, restored };
   } catch (err) {
     console.error('Room name sync failed:', err);
-    return { renamed: 0, restored: 0 };
+    return { renamed: 0, statusSet: 0, restored: 0 };
   }
 }
 

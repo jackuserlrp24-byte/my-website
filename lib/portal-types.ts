@@ -32,6 +32,7 @@ export interface Training {
   vc_label?: string | null; // text used in the room name: "🚨 DND <label> Training 🚨"
   room_renamed?: boolean; // the room currently carries this training's DND name
   room_original_name?: string | null;
+  room_status_set?: boolean; // the room's voice status has been set to the training title (the instructor joined)
   delayed_minutes: number; // total minutes the session has been pushed back (0 = on time)
   delay_reason: string | null;
   original_starts_at: string | null; // set the first time a training is delayed

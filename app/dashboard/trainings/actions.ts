@@ -462,7 +462,7 @@ export async function updateTrainingRequirements(trainingId: string, requiredRol
   }
 
   revalidatePath('/dashboard/trainings');
-  revalidatePath('/dashboard/trainer');
+  revalidatePath('/dashboard/trainer', 'layout');
   return {
     ok: true,
     message: `${training.id} now needs ${roles.length ? `${roles.length} role${roles.length === 1 ? '' : 's'}` : 'no roles'}. Room name: ${roomNameFor(training)}${renamed ? ' (updated now)' : ''}.`,

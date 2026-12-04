@@ -90,7 +90,7 @@ export default function TrainerClient({
   bars,
   canRequestRoles,
   canReview,
-  departments,
+  department,
   manage,
 }: {
   divisions: Division[];
@@ -98,12 +98,12 @@ export default function TrainerClient({
   bars: TrainingBar[];
   canRequestRoles: boolean;
   canReview: boolean;
-  departments: TrainingDepartment[];
+  department: TrainingDepartment;
   manage: ManageTraining[];
 }) {
   const showRoles = canRequestRoles || canReview;
   const [tab, setTab] = useState<'post' | 'manage' | 'roles' | 'bars'>('post');
-  const [dept, setDept] = useState<TrainingDepartment>(departments[0] ?? 'MET');
+  const dept = department;
   const [requiredKeys, setRequiredKeys] = useState<string[]>(IPP_ADVANCED);
   const [vcLabel, setVcLabel] = useState('');
   const [edits, setEdits] = useState<Record<string, { keys: string[]; label: string }>>({});
@@ -180,9 +180,9 @@ export default function TrainerClient({
       <div className="w-full bg-neutral-900 border border-neutral-800 p-6 shadow-2xl relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#5865F2]" />
         <div>
-          <span className="text-[10px] font-mono text-[#5865F2] tracking-widest uppercase block mb-1">TRAINER PANEL</span>
-          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">Trainer Panel</h2>
-          <p className="text-xs text-neutral-400 mt-1">Post trainings for {departments.map((d) => d).join(' / ')}, set what roles they need, bar people from a training{showRoles ? ' and manage role requests' : ''}.</p>
+          <span className="text-[10px] font-mono text-[#5865F2] tracking-widest uppercase block mb-1">TRAINER PANEL · {dept}</span>
+          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">{DEPARTMENT_LABELS[dept]} Trainer Panel</h2>
+          <p className="text-xs text-neutral-400 mt-1">Post {DEPARTMENT_LABELS[dept]} trainings, set what roles they need, bar people from a training{showRoles ? ' and manage role requests' : ''}.</p>
         </div>
         <div className="flex gap-2">
           <button onClick={() => setTab('post')} className={`${btnClass} ${tab === 'post' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
@@ -202,31 +202,11 @@ export default function TrainerClient({
           <Link href="/dashboard/trainings" className={`${btnClass} !bg-neutral-800 hover:!bg-neutral-700`}>
             View Trainings
           </Link>
+          <Link href="/dashboard/trainer" className={`${btnClass} !bg-neutral-800 hover:!bg-neutral-700`}>
+            &larr; Trainer hub
+          </Link>
         </div>
       </div>
-
-      {(tab === 'post' || tab === 'manage') && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10px] font-mono uppercase tracking-widest text-neutral-500">Section</span>
-          {departments.map((d) => (
-            <button
-              key={d}
-              onClick={() => {
-                setDept(d);
-                setDivisionId('');
-                setTemplateKey('');
-              }}
-              className={`px-4 py-2 border text-xs font-mono font-bold uppercase tracking-wider cursor-pointer ${
-                dept === d ? 'bg-[#5865F2] border-[#5865F2] text-white' : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:bg-neutral-800'
-              }`}
-              title={DEPARTMENT_LABELS[d]}
-            >
-              {d}
-            </button>
-          ))}
-          <span className="text-[11px] text-neutral-500">{DEPARTMENT_LABELS[dept]}</span>
-        </div>
-      )}
 
       {result && (
         <div
