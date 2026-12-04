@@ -7,6 +7,9 @@ compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 directory = ".open-next/assets"
 binding = "ASSETS"
 
+[vars]
+NEXT_PUBLIC_SUPABASE_URL = "https://sqxrfbehldsycqrudktv.supabase.co"
+
 [observability]
 enabled = true
 head_sampling_rate = 1
