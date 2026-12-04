@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const redirectUri = process.env.DISCORD_REDIRECT_URI || 'https://centraloperationsportal.com/api/auth/discord/callback';
+const redirectUri = process.env.DISCORD_REDIRECT_URI || 'https://www.centraloperationsportal.com/api/auth/discord/callback';
 const canonicalHost = new URL(redirectUri).host;
 const twinHost = canonicalHost.startsWith('www.') ? canonicalHost.slice(4) : `www.${canonicalHost}`;
 

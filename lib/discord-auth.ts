@@ -7,7 +7,7 @@ import { SESSION_MAX_AGE, signSession, verifySession } from '@/lib/session-token
  * otherwise Discord rejects the login (this was the "works on one device/place but not
  * another" failure: the callback used an env var with no fallback, the start route had one).
  */
-export const DEFAULT_REDIRECT_URI = 'https://centraloperationsportal.com/api/auth/discord/callback';
+export const DEFAULT_REDIRECT_URI = 'https://www.centraloperationsportal.com/api/auth/discord/callback';
 
 export function getRedirectUri(): string {
   return (process.env.DISCORD_REDIRECT_URI || DEFAULT_REDIRECT_URI).trim();
