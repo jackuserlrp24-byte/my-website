@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import type { ActionResult, Division, RoleRequest, TrainingBar } from '@/lib/portal-types';
 import { REQUESTABLE_ROLES } from '@/lib/training-config';
 import { TRAINING_TEMPLATES } from '@/lib/training-templates';
-import { createTraining, updateTrainingRequirements } from '@/app/dashboard/trainings/actions';
+import { createTraining, getCurfewStatus, updateTrainingRequirements } from '@/app/dashboard/trainings/actions';
 import { DEPARTMENT_LABELS, defaultVcLabel, trainingVcName, type TrainingDepartment } from '@/lib/training-departments';
 import { londonToday } from '@/lib/london-time';
 import { barFromTrainings, decideRoleRequest, liftTrainingBar, requestRole } from './actions';
@@ -123,6 +123,21 @@ export default function TrainerClient({
   const [templateKey, setTemplateKey] = useState('');
   const [divisionId, setDivisionId] = useState('');
 
+  // Silent ping: auto-ticked and locked while it is curfew (9pm-7am London); free to tick outside curfew.
+  const [curfew, setCurfew] = useState(false);
+  const [silentTick, setSilentTick] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => getCurfewStatus().then((v) => alive && setCurfew(v)).catch(() => {});
+    check();
+    const t = setInterval(check, 30000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  const silentOn = curfew || silentTick;
+
   // Role request: several roles can be ticked and sent in one go.
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [roleSearch, setRoleSearch] = useState('');
@@ -174,6 +189,7 @@ export default function TrainerClient({
     setDay(todayD);
     setRequiredKeys(dept === 'CIV' ? [] : IPP_ADVANCED);
     setVcLabel('');
+    setSilentTick(false);
   };
 
   return (
@@ -306,7 +322,19 @@ export default function TrainerClient({
             </p>
           </div>
           <label className="flex items-center gap-2 text-xs text-neutral-300">
-            <input type="checkbox" name="ping" /> Ping the training role in Discord (silent 9pm-7am)
+            <input type="checkbox" name="ping" /> Ping the training role in Discord
+          </label>
+          <label className={`flex items-center gap-2 text-xs ${curfew ? 'text-amber-300' : 'text-neutral-300'}`}>
+            <input
+              type="checkbox"
+              name={curfew ? undefined : 'silentPing'}
+              checked={silentOn}
+              disabled={curfew}
+              onChange={(e) => setSilentTick(e.target.checked)}
+            />
+            {curfew && <input type="hidden" name="silentPing" value="on" />}
+            Silent ping (no notification sound)
+            {curfew && <span className="text-[11px] text-amber-400/80">- curfew (9pm-7am): locked on until it ends</span>}
           </label>
           <button type="submit" disabled={pending} className={btnClass}>
             {pending ? 'Posting...' : 'Post to website & Discord'}

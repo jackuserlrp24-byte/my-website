@@ -226,16 +226,6 @@ export default async function DashboardLayout({
             </Link>
           )}
 
-          {/* Role-Locked Command Button */}
-          {(access.isCommand || access.canLas) && (
-            <Link
-              href="/dashboard/command"
-              className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Command
-            </Link>
-          )}
-
           {/* Services Hub: opens in a new browser tab */}
           {(!access.limited || access.canLas) && (
             <Link

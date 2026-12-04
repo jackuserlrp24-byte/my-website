@@ -17,6 +17,11 @@ import { TRAINING_TEMPLATES } from '@/lib/training-templates';
 import type { ActionResult, Training } from '@/lib/portal-types';
 
 const fail = (message: string): ActionResult => ({ ok: false, message });
+
+/** True while it is curfew in London (the Post Training form uses this to lock the silent-ping tick). */
+export async function getCurfewStatus(): Promise<boolean> {
+  return isLateNightLondon();
+}
 const field = (fd: FormData, key: string, max: number) => String(fd.get(key) ?? '').trim().slice(0, max);
 
 async function divisionName(id: string | null): Promise<string | null> {
@@ -119,7 +124,8 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
     const { error: roomErr } = await supabaseAdmin.from('trainings').update({ room_id: roomId }).eq('id', training.id);
     if (!roomErr) training.room_id = roomId;
   }
-  const silent = isLateNightLondon();
+  // Silent ping is forced during curfew (9pm-7am London) whatever the browser sent; outside curfew a trainer can still tick it.
+  const silent = isLateNightLondon() || formData.get('silentPing') === 'on';
   const messageId = await postMessage(TRAINING_POST_CHANNEL_ID, {
     ...(ping ? { content: `<@&${TRAINING_PING_ROLE_ID}>` } : {}),
     ...trainingPayload(training, await divisionName(divisionId)),
