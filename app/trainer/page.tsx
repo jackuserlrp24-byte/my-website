@@ -78,7 +78,7 @@ export default async function TrainerHubPage() {
           return (
             <div
               key={d}
-              className="bg-neutral-900 border border-neutral-800 p-6 shadow-lg flex flex-col justify-between relative overflow-hidden hover:border-neutral-700 transition-colors"
+              className="bg-neutral-900 border border-neutral-800 p-6 shadow-lg flex flex-col justify-between relative overflow-hidden hover:border-neutral-700"
             >
               <div className={`absolute top-0 left-0 right-0 h-1 ${card.accentColor}`} />
               <div className="space-y-4">
@@ -99,7 +99,7 @@ export default async function TrainerHubPage() {
                 {available ? (
                   <Link
                     href={`/trainer/${d.toLowerCase()}`}
-                    className="w-full py-2.5 bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 text-xs font-semibold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
                   >
                     Open Trainer Panel &rarr;
                   </Link>

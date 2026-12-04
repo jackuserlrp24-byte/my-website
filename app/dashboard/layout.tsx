@@ -209,9 +209,11 @@ export default async function DashboardLayout({
           {access.isTrainer && (
             <Link
               href="/trainer"
+              target="_blank"
+              rel="noopener noreferrer"
               className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
             >
-              Trainer Panel
+              Trainer Panel &#8599;
             </Link>
           )}
 

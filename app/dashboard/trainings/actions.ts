@@ -94,7 +94,15 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
 
   if (error || !row) {
     console.error('Training insert failed:', error);
-    return fail('Could not save the training. Have you run supabase/trainings-divisions.sql and supabase/training-departments.sql?');
+    const detail = error ? [error.code, error.message, error.details, error.hint].filter(Boolean).join(' | ') : 'no row returned';
+    const missingColumn = error?.code === 'PGRST204' || error?.code === '42703' || /schema cache|column .* does not exist|Could not find the/i.test(error?.message ?? '');
+    const badValue = error?.code === '23514' || error?.code === '23503' || error?.code === '22P02';
+    const hint = missingColumn
+      ? ' A column is missing or Supabase has not reloaded its schema: run supabase/fix-trainings-insert.sql in the SQL editor.'
+      : badValue
+        ? ' The database rejected a value (e.g. the CIV department or a division): run supabase/fix-trainings-insert.sql in the SQL editor.'
+        : '';
+    return fail(`Could not save the training (${detail}).${hint}`);
   }
 
   const training = row as Training;
