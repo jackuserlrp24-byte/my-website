@@ -129,6 +129,21 @@ export function meetsTrainingRequirements(roles: string[]): boolean {
   return roles.includes(IPP_ROLE_ID) && roles.includes(ADVANCED_ROLE_ID);
 }
 
+/** Roles a training needs: the ones the trainer picked, or (older trainings) IPP + Advanced when requires_ipp is on. */
+export function effectiveRequiredRoleIds(t: { requires_ipp?: boolean; required_role_ids?: string[] | null }): string[] {
+  if (t.required_role_ids && t.required_role_ids.length) return t.required_role_ids;
+  return t.requires_ipp ? [IPP_ROLE_ID, ADVANCED_ROLE_ID] : [];
+}
+
+/** Required roles the member does not hold. An unset (empty) role ID counts as missing, so it fails closed. */
+export const missingRequiredRoles = (memberRoles: string[], required: string[]) =>
+  required.filter((id) => !id || !memberRoles.includes(id));
+
+export const roleLabel = (id: string) => REQUESTABLE_ROLES.find((r) => r.roleId === id)?.label ?? `<@&${id}>`;
+
+export const requiredRolesMessage = (required: string[]) =>
+  `You need ${required.map(roleLabel).join(' + ')} before you can attend this training.`;
+
 export const isTrainerRoles = (roles: string[]) => !!TRAINER_ROLE_ID && roles.includes(TRAINER_ROLE_ID);
 
 // Roles a trainer can request for someone. Roles without an ID configured are manual (management assigns by hand).

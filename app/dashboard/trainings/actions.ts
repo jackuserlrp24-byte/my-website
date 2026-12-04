@@ -6,7 +6,9 @@ import { TRAININGS_CHANNEL_ID, deleteMessage, editMessage, getGuildMember, postM
 import { trainingCancelDmPayload, trainingCompleteDmPayload, trainingDelayDmPayload, trainingDmPayload, trainingPayload } from '@/lib/embeds';
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
 import { isLateNightLondon, londonLocalToUtc } from '@/lib/london-time';
-import { TRAINING_PING_ROLE_ID, TRAINING_ROOM_IDS } from '@/lib/training-config';
+import { REQUESTABLE_ROLES, TRAINING_PING_ROLE_ID, TRAINING_ROOM_IDS } from '@/lib/training-config';
+import { asDepartment, defaultVcLabel, TRAINING_POST_CHANNEL_ID } from '@/lib/training-departments';
+import { applyTrainingRoomName, restoreTrainingRoomName, roomNameFor } from '@/lib/training-vc';
 import { markTrainingComplete } from '@/lib/training-complete';
 import { pickFreeRoom } from '@/lib/training-rooms';
 import { liftBarsForKey } from '@/lib/training-bars';
@@ -23,9 +25,29 @@ async function divisionName(id: string | null): Promise<string | null> {
   return data?.name ?? null;
 }
 
+const MAX_REQUIRED_ROLES = 10;
+
+/**
+ * The browser sends role KEYS (e.g. "ipp"); the real Discord role IDs are looked up here so they always match the
+ * server's env overrides. Returns the role IDs, or an error message string.
+ */
+function keysToRoleIds(keys: string[]): string[] | string {
+  const picked = Array.from(new Set(keys.map((v) => String(v).trim()).filter(Boolean)));
+  const roles = picked.map((k) => REQUESTABLE_ROLES.find((r) => r.key === k && r.roleId));
+  if (roles.some((r) => !r)) return 'One of the selected requirement roles is not valid.';
+  if (picked.length > MAX_REQUIRED_ROLES) return `Pick up to ${MAX_REQUIRED_ROLES} requirement roles.`;
+  return roles.map((r) => r!.roleId);
+}
+
+const readRequiredRoles = (formData: FormData) => keysToRoleIds(formData.getAll('requiredRole').map(String));
+
 export async function createTraining(formData: FormData): Promise<ActionResult> {
   const user = await getPortalUser();
   if (!user?.isTrainer) return fail('Only trainers can post trainings.');
+  const department = asDepartment(formData.get('department'));
+  if (!user.trainerDepartments.includes(department)) return fail(`You don't have access to post ${department} trainings.`);
+  const requiredRoles = readRequiredRoles(formData);
+  if (typeof requiredRoles === 'string') return fail(requiredRoles);
 
   const title = field(formData, 'title', 100);
   const date = field(formData, 'date', 10);
@@ -34,7 +56,10 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
   const description = field(formData, 'description', 1500);
   const imageUrl = field(formData, 'imageUrl', 500);
   const ping = formData.get('ping') === 'on';
-  const requiresIpp = formData.get('requiresIpp') === 'on';
+  const ippId = REQUESTABLE_ROLES.find((r) => r.key === 'ipp')?.roleId;
+  const advId = REQUESTABLE_ROLES.find((r) => r.key === 'advanced')?.roleId;
+  const requiresIpp = !!ippId && !!advId && requiredRoles.includes(ippId) && requiredRoles.includes(advId); // legacy flag, kept for the calendar / old posts
+  const vcLabel = field(formData, 'vcLabel', 60) || defaultVcLabel(title);
 
   if (!title) return fail('Give the training a title.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Pick a valid date.');
@@ -59,6 +84,9 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
       description: description || null,
       image_url: imageUrl || null,
       requires_ipp: requiresIpp,
+      department,
+      required_role_ids: requiredRoles,
+      vc_label: vcLabel,
       attending: [],
     })
     .select('*')
@@ -66,7 +94,7 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
 
   if (error || !row) {
     console.error('Training insert failed:', error);
-    return fail('Could not save the training. Have you run the SQL in supabase/trainings-divisions.sql?');
+    return fail('Could not save the training. Have you run supabase/trainings-divisions.sql and supabase/training-departments.sql?');
   }
 
   const training = row as Training;
@@ -84,7 +112,7 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
     if (!roomErr) training.room_id = roomId;
   }
   const silent = isLateNightLondon();
-  const messageId = await postMessage(TRAININGS_CHANNEL_ID, {
+  const messageId = await postMessage(TRAINING_POST_CHANNEL_ID, {
     ...(ping ? { content: `<@&${TRAINING_PING_ROLE_ID}>` } : {}),
     ...trainingPayload(training, await divisionName(divisionId)),
     allowed_mentions: ping ? { roles: [TRAINING_PING_ROLE_ID] } : { parse: [] },
@@ -98,7 +126,7 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
       embeds: [
         {
           title: roomNumber > 0 ? `You've been assigned to Training Room ${roomNumber}` : "You've been assigned a training room",
-          description: `**${training.title}** (${training.id}) will run in <#${training.room_id}>.`,
+          description: `**${training.title}** (${training.id}) will run in <#${training.room_id}>.\nThe room is renamed to **${roomNameFor(training)}** shortly before it starts.`,
           color: 5763719,
           footer: { text: 'Central Operations Portal' },
         },
@@ -110,7 +138,7 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
   if (messageId) {
     await supabaseAdmin
       .from('trainings')
-      .update({ discord_message_id: messageId, discord_channel_id: TRAININGS_CHANNEL_ID })
+      .update({ discord_message_id: messageId, discord_channel_id: TRAINING_POST_CHANNEL_ID })
       .eq('id', training.id);
   }
 
@@ -313,6 +341,7 @@ export async function cancelTraining(trainingId: string, reason: string): Promis
   }
 
   const training = row as Training;
+  if (training.room_renamed) await restoreTrainingRoomName(training);
   const divName = await divisionName(training.division_id);
   const silent = isLateNightLondon();
 
@@ -346,6 +375,7 @@ export async function deleteTraining(trainingId: string): Promise<ActionResult> 
   const { data } = await supabaseAdmin.from('trainings').select('*').eq('id', trainingId).maybeSingle();
   if (!data) return fail('Training not found.');
   const training = data as Training;
+  if (training.room_renamed) await restoreTrainingRoomName(training);
 
   if (training.discord_message_id) {
     await deleteMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id);
@@ -384,5 +414,57 @@ export async function completeTraining(trainingId: string): Promise<ActionResult
     message: dmSent
       ? `${training.id} marked complete. ${toSomeoneElse ? 'The instructor has' : 'You have'} been DMed to ask if anyone left.`
       : `${training.id} marked complete, but the DM could not be sent (DMs from server members must be on).`,
+  };
+}
+
+/**
+ * Trainers: change which roles are needed to book on (and to use the room) for a training, and the text in the
+ * room's DND name. Only people with access to that training's department can edit it.
+ */
+export async function updateTrainingRequirements(trainingId: string, requiredRoleKeys: string[], vcLabelInput: string): Promise<ActionResult> {
+  const user = await getPortalUser();
+  if (!user?.isTrainer) return fail('Only trainers can change requirements.');
+
+  const { data } = await supabaseAdmin.from('trainings').select('*').eq('id', trainingId).maybeSingle();
+  if (!data) return fail('Training not found.');
+  const current = data as Training;
+  if (!user.trainerDepartments.includes(asDepartment(current.department))) return fail(`You don't have access to ${asDepartment(current.department)} trainings.`);
+  if (current.cancelled_at || current.completed_at || new Date(current.ends_at) < new Date()) return fail('This training is over, so its requirements can no longer be changed.');
+
+  const roles = keysToRoleIds(requiredRoleKeys ?? []);
+  if (typeof roles === 'string') return fail(roles);
+  const vcLabel = String(vcLabelInput ?? '').trim().slice(0, 60) || defaultVcLabel(current.title);
+
+  const ippId = REQUESTABLE_ROLES.find((r) => r.key === 'ipp')?.roleId;
+  const advId = REQUESTABLE_ROLES.find((r) => r.key === 'advanced')?.roleId;
+  const { data: row, error } = await supabaseAdmin
+    .from('trainings')
+    .update({
+      required_role_ids: roles,
+      requires_ipp: !!ippId && !!advId && roles.includes(ippId) && roles.includes(advId),
+      vc_label: vcLabel,
+    })
+    .eq('id', trainingId)
+    .select('*')
+    .single();
+  if (error || !row) {
+    console.error('Training requirements update failed:', error);
+    return fail('Could not save the requirements. Run supabase/training-departments.sql in Supabase.');
+  }
+  const training = row as Training;
+
+  // If the room already carries the DND name, update it to the new label.
+  let renamed = false;
+  if (training.room_renamed) renamed = await applyTrainingRoomName(training);
+
+  if (training.discord_message_id) {
+    await editMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id, trainingPayload(training, await divisionName(training.division_id)));
+  }
+
+  revalidatePath('/dashboard/trainings');
+  revalidatePath('/dashboard/trainer');
+  return {
+    ok: true,
+    message: `${training.id} now needs ${roles.length ? `${roles.length} role${roles.length === 1 ? '' : 's'}` : 'no roles'}. Room name: ${roomNameFor(training)}${renamed ? ' (updated now)' : ''}.`,
   };
 }

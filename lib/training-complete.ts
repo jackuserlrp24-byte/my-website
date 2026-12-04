@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/portal';
 import { TRAININGS_CHANNEL_ID, editMessage, sendDm } from '@/lib/discord';
 import { trainingCompleteDmPayload, trainingPayload } from '@/lib/embeds';
+import { restoreTrainingRoomName } from '@/lib/training-vc';
 import type { Training } from '@/lib/portal-types';
 
 export type CompleteResult =
@@ -25,6 +26,7 @@ export async function markTrainingComplete(trainingId: string, completedBy: stri
     return { ok: false, message: 'Could not mark it complete. Run supabase/training-complete.sql (adds the completed columns) in Supabase.' };
   }
   const training = row as Training;
+  if (training.room_renamed) await restoreTrainingRoomName(training);
 
   if (training.discord_message_id) {
     let divName: string | null = null;

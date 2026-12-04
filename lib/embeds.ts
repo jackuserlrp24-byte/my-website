@@ -1,7 +1,7 @@
 import { formatCloseDate } from '@/lib/london-time';
 import { PORTAL_URL } from '@/lib/portal';
 import type { Division, RoleRequest, Training } from '@/lib/portal-types';
-import { TRAINING_VC_ID } from '@/lib/training-config';
+import { TRAINING_VC_ID, effectiveRequiredRoleIds } from '@/lib/training-config';
 
 const unix = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
 
@@ -39,7 +39,7 @@ export function trainingPayload(t: Training, divisionName?: string | null) {
           ]
         : []),
       { name: 'Training ID', value: t.id, inline: true },
-      { name: 'Division', value: divisionName || 'General', inline: true },
+      { name: t.department && t.department !== 'MET' ? 'Service' : 'Division', value: t.department && t.department !== 'MET' ? `${t.department}${divisionName ? ` • ${divisionName}` : ''}` : divisionName || 'General', inline: true },
       { name: 'Host', value: t.host || 'TBD', inline: true },
       { name: 'Starts', value: `<t:${start}:F>\n<t:${start}:R>`, inline: true },
       {
@@ -50,8 +50,8 @@ export function trainingPayload(t: Training, divisionName?: string | null) {
       ...(cantMake.length
         ? [{ name: `Can't make it (${cantMake.length})`, value: rosterText(cantMake, 'None.'), inline: false }]
         : []),
-      ...(t.requires_ipp
-        ? [{ name: 'Requirements', value: 'IPP + trained driver (Advanced) only', inline: false }]
+      ...(effectiveRequiredRoleIds(t).length
+        ? [{ name: 'Requirements', value: effectiveRequiredRoleIds(t).map((id) => `<@&${id}>`).join(' + '), inline: false }]
         : []),
       { name: 'Waiting VC', value: `<#${TRAINING_VC_ID}>`, inline: false },
     ],

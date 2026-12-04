@@ -5,7 +5,7 @@ const API = 'https://discord.com/api/v10';
 
 // Channel IDs. Set these in your env to post somewhere other than the patrols channel.
 const FALLBACK_CHANNEL = '1532786346920247398';
-export const TRAININGS_CHANNEL_ID = process.env.DISCORD_TRAININGS_CHANNEL_ID || FALLBACK_CHANNEL;
+export const TRAININGS_CHANNEL_ID = process.env.DISCORD_TRAININGS_CHANNEL_ID || '1546539630093013103';
 // The Division Application Status message lives here. (Own variable name so an old DISCORD_DIVISIONS_CHANNEL_ID on your host can't override it.)
 export const DIVISIONS_CHANNEL_ID = process.env.PORTAL_DIVISIONS_CHANNEL_ID || '1571517865406763149';
 // Every log goes to the one log channel (see LOG_CHANNEL_ID in lib/training-config.ts).

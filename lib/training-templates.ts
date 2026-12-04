@@ -5,10 +5,23 @@ export interface TrainingTemplate {
   title: string;
   durationMins: number;
   requiresIpp: boolean; // true = only members with IPP + Advanced can attend
+  requiredRoleKeys?: string[]; // overrides requiresIpp: role keys from REQUESTABLE_ROLES that are needed (editable per training)
+  vcLabel?: string; // text in the room name: "🚨 DND <vcLabel> Training 🚨" (defaults to the title minus "Training")
   description: string;
 }
 
 export const TRAINING_TEMPLATES: TrainingTemplate[] = [
+  {
+    key: 'ced',
+    name: 'CED Training',
+    title: 'CED Training',
+    durationMins: 60,
+    requiresIpp: false,
+    requiredRoleKeys: ['ipp'],
+    vcLabel: 'CED',
+    description:
+      'Conducted Energy Device (Taser): authority to draw and use, warnings, aftercare and post-use reporting.\n\n**Requirements**\n• IPP completed\n• Working microphone\n• Be in the waiting VC 5 minutes before the start',
+  },
   {
     key: 'ipp-induction',
     name: 'IPP Induction',
@@ -24,6 +37,7 @@ export const TRAINING_TEMPLATES: TrainingTemplate[] = [
     title: 'Advanced Driver Course',
     durationMins: 90,
     requiresIpp: false,
+    requiredRoleKeys: ['ipp'],
     description:
       'Learn response driving, vehicle control and safe use of emergency equipment, finishing with a practical assessment.\n\n**Requirements**\n• IPP completed\n• Working microphone\n• Be in the waiting VC 5 minutes before the start',
   },

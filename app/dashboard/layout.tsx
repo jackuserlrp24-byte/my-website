@@ -9,6 +9,7 @@ import { getDiscordSession } from '@/lib/discord-session';
 import { getGuildMember } from '@/lib/discord-member';
 import { hasLasAccess } from '@/lib/departments';
 import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, SILVER_ROLE_ID, TRAINER_ROLE_ID, hasCommandAccess } from '@/lib/training-config';
+import { isDeptTrainerRoles } from '@/lib/training-departments';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,11 +71,11 @@ async function checkUserAccessAndFetchDetails(userId: string) {
   return {
     state: 'ok' as const,
     inGuild: true,
-    hasAccess: hasAnyWhitelistRole || hasMasterRole || hasAltManagementRole || hasTierRole || limited !== null,
+    hasAccess: hasAnyWhitelistRole || hasMasterRole || hasAltManagementRole || hasTierRole || isDeptTrainerRoles(roles) || limited !== null,
     isManagement: hasMasterRole || hasAltManagementRole,
     isStaff: canStaffRoles(roles), // same rule as the staff pages/actions
     limited,
-    isTrainer: hasMasterRole || hasAltManagementRole || (!!TRAINER_ROLE_ID && roles.includes(TRAINER_ROLE_ID)) || hasTierRole,
+    isTrainer: hasMasterRole || hasAltManagementRole || (!!TRAINER_ROLE_ID && roles.includes(TRAINER_ROLE_ID)) || isDeptTrainerRoles(roles) || hasTierRole,
     isCommand: hasCommandAccess(roles),
     canLas: hasLasAccess(roles),
     isDeveloper: roles.some((role) => DEVELOPER_ROLE_IDS.includes(role)),

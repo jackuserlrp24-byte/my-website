@@ -2,6 +2,7 @@ import { cache } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { getDiscordSession } from '@/lib/discord-session';
 import { getGuildMember } from '@/lib/discord-member';
+import { isDeptTrainerRoles, trainerDepartments, type TrainingDepartment } from '@/lib/training-departments';
 import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, hasCommandAccess, hasRoleId, isTrainerRoles } from '@/lib/training-config';
 
 export const supabaseAdmin = createClient(
@@ -67,6 +68,7 @@ export function limitedAccess(roles: string[]): 'developer' | 'staff' | null {
     MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r)) ||
     hasCommandAccess(roles) ||
     isTrainerRoles(roles) ||
+    isDeptTrainerRoles(roles) ||
     hasRoleId(roles, GOLD_ROLE_ID) ||
     hasRoleId(roles, SILVER_ROLE_ID) ||
     hasRoleId(roles, BRONZE_ROLE_ID);
@@ -87,6 +89,7 @@ export interface PortalUser {
   isDeveloper: boolean; // founder / developer - Developer panel + bypasses maintenance mode
   isCommand: boolean; // can see the Command tab and edit division application links
   isTrainer: boolean; // can open the trainer panel and post trainings (trainer role, bronze/silver/gold, management)
+  trainerDepartments: TrainingDepartment[]; // trainer-panel sections this person can see / post to (MET, LAS, LFB)
   canRequestRoles: boolean; // trainer role, bronze, silver, gold, management
   canReviewRoleRequests: boolean; // silver, gold, management
   canViewApplications: boolean; // silver, gold, management
@@ -122,9 +125,11 @@ async function loadPortalUser(): Promise<PortalUser | null> {
       isManagement,
       isDeveloper: roles.some((r) => DEVELOPER_ROLE_IDS.includes(r)),
       isCommand: hasCommandAccess(roles),
+      trainerDepartments: trainerDepartments(roles, isManagement),
       isTrainer:
         isManagement ||
         isTrainerRoles(roles) ||
+        isDeptTrainerRoles(roles) ||
         hasRoleId(roles, GOLD_ROLE_ID) ||
         hasRoleId(roles, SILVER_ROLE_ID) ||
         hasRoleId(roles, BRONZE_ROLE_ID),

@@ -2,12 +2,57 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/portal';
 import { getVoiceChannelId } from '@/lib/discord';
 import { markTrainingComplete } from '@/lib/training-complete';
+import { applyTrainingRoomName, restoreTrainingRoomName } from '@/lib/training-vc';
 import type { Training } from '@/lib/portal-types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+const RENAME_LEAD_MS = 10 * 60 * 1000; // the room gets its "🚨 DND ... 🚨" name this long before the start
 const EMPTY_FOR_MS = 2 * 60 * 1000; // the room must stay empty this long, so a quick reconnect doesn't end the session
+
+
+/**
+ * Room names: shortly before a training starts its room becomes "🚨 DND <label> Training 🚨"; once the training is
+ * over (completed, cancelled or past its end time) the old name is put back. Discord only allows a couple of renames
+ * per channel every 10 minutes, so this renames once at the start and once at the end.
+ */
+async function syncRoomNames(now: number) {
+  try {
+    const { data: live } = await supabaseAdmin
+      .from('trainings')
+      .select('*')
+      .not('room_id', 'is', null)
+      .is('cancelled_at', null)
+      .is('completed_at', null)
+      .lte('starts_at', new Date(now + RENAME_LEAD_MS).toISOString())
+      .gt('ends_at', new Date(now).toISOString());
+    const active = (live ?? []) as Training[];
+    const busyRooms = new Set(active.map((t) => t.room_id as string));
+
+    let renamed = 0;
+    for (const t of active) {
+      if (t.room_renamed) continue;
+      if (await applyTrainingRoomName(t)) renamed++;
+    }
+
+    const { data: done } = await supabaseAdmin
+      .from('trainings')
+      .select('*')
+      .eq('room_renamed', true)
+      .not('room_id', 'is', null);
+    let restored = 0;
+    for (const t of (done ?? []) as Training[]) {
+      const over = !!t.cancelled_at || !!t.completed_at || new Date(t.ends_at).getTime() < now;
+      if (!over || busyRooms.has(t.room_id as string)) continue; // another training is already using this room
+      if (await restoreTrainingRoomName(t)) restored++;
+    }
+    return { renamed, restored };
+  } catch (err) {
+    console.error('Room name sync failed:', err);
+    return { renamed: 0, restored: 0 };
+  }
+}
 
 // Hit this every minute (Vercel Cron on a plan that allows it, or a free pinger such as cron-job.org).
 // For each training that has started and has a room, it checks whether the instructor and everyone booked on are
@@ -21,6 +66,7 @@ export async function GET(req: Request) {
   }
 
   const now = Date.now();
+  const names = await syncRoomNames(now);
   const { data, error } = await supabaseAdmin
     .from('trainings')
     .select('*')
@@ -29,7 +75,7 @@ export async function GET(req: Request) {
     .is('cancelled_at', null)
     .lte('starts_at', new Date(now).toISOString())
     .gte('starts_at', new Date(now - 12 * 3600 * 1000).toISOString());
-  if (error) return NextResponse.json({ ok: true, checked: 0, note: 'room columns missing - run supabase/training-rooms.sql' });
+  if (error) return NextResponse.json({ ok: true, checked: 0, note: 'room columns missing - run supabase/training-rooms.sql', names });
 
   let completed = 0;
   const trainings = (data ?? []) as Training[];
@@ -60,5 +106,5 @@ export async function GET(req: Request) {
     if (out.ok) completed++;
   }
 
-  return NextResponse.json({ ok: true, checked: trainings.length, completed });
+  return NextResponse.json({ ok: true, checked: trainings.length, completed, names });
 }

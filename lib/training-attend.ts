@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '@/lib/portal';
-import { REQUIREMENT_MESSAGE, meetsTrainingRequirements } from '@/lib/training-config';
+import { REQUIREMENT_MESSAGE, effectiveRequiredRoleIds, missingRequiredRoles, requiredRolesMessage } from '@/lib/training-config';
 import { getActiveBar } from '@/lib/training-bars';
 import { trainingKey } from '@/lib/training-key';
 import type { Training } from '@/lib/portal-types';
@@ -72,8 +72,9 @@ export async function bookOnTraining(
       message: `A trainer has barred you from **${bar.training_title || training.title}**. You can book on again once a new one is posted.`,
     };
   }
-  if (training.requires_ipp && !meetsTrainingRequirements(roles)) {
-    return { status: 'blocked', message: REQUIREMENT_MESSAGE };
+  const required = effectiveRequiredRoleIds(training);
+  if (required.length && missingRequiredRoles(roles, required).length) {
+    return { status: 'blocked', message: training.required_role_ids?.length ? requiredRolesMessage(required) : REQUIREMENT_MESSAGE };
   }
   if (training.attending.includes(userName)) {
     await registerTrainingRecord(training, discordId); // backfills people who booked before records existed

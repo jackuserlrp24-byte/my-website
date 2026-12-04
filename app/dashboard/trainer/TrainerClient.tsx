@@ -5,7 +5,8 @@ import Link from 'next/link';
 import type { ActionResult, Division, RoleRequest, TrainingBar } from '@/lib/portal-types';
 import { REQUESTABLE_ROLES } from '@/lib/training-config';
 import { TRAINING_TEMPLATES } from '@/lib/training-templates';
-import { createTraining } from '@/app/dashboard/trainings/actions';
+import { createTraining, updateTrainingRequirements } from '@/app/dashboard/trainings/actions';
+import { DEPARTMENT_LABELS, defaultVcLabel, trainingVcName, type TrainingDepartment } from '@/lib/training-departments';
 import { londonToday } from '@/lib/london-time';
 import { barFromTrainings, decideRoleRequest, liftTrainingBar, requestRole } from './actions';
 
@@ -17,28 +18,104 @@ const btnClass =
 const ROLE_OPTIONS = REQUESTABLE_ROLES.map(({ key, label, group }) => ({ key, label, group }));
 const ROLE_GROUPS = Array.from(new Set(ROLE_OPTIONS.map((r) => r.group)));
 
+export interface ManageTraining {
+  id: string;
+  title: string;
+  department: TrainingDepartment;
+  starts_at: string;
+  vc_label: string | null;
+  requiredKeys: string[];
+}
+
+// Role keys that make up the usual "IPP + Advanced" requirement.
+const IPP_ADVANCED = ['ipp', 'advanced'];
+
+/** Which divisions belong to which section of the panel. */
+const divisionInDepartment = (d: Division, dept: TrainingDepartment) => {
+  const dd = String(d.department ?? '').toUpperCase();
+  if (dept === 'LAS') return dd === 'LAS' || dd === 'CONTROL';
+  if (dept === 'LFB') return dd === 'LFB' || dd === 'CONTROL';
+  return dd !== 'LAS' && dd !== 'LFB' && dd !== 'CONTROL';
+};
+
+/** Tick the roles someone needs before they can book on (and use the room). Shared by "Post" and "Manage". */
+function RequirementPicker({ selected, onChange }: { selected: string[]; onChange: (keys: string[]) => void }) {
+  const [search, setSearch] = useState('');
+  const toggle = (key: string) => onChange(selected.includes(key) ? selected.filter((k) => k !== key) : [...selected, key]);
+  const selectable = ROLE_OPTIONS.filter((r) => REQUESTABLE_ROLES.find((x) => x.key === r.key)?.roleId);
+  const groups = Array.from(new Set(selectable.map((r) => r.group)));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] text-neutral-400">Quick set:</span>
+        <button type="button" onClick={() => onChange([])} className="px-2 py-0.5 bg-neutral-950 border border-neutral-800 text-[10px] font-mono uppercase text-neutral-300 hover:bg-neutral-800 cursor-pointer">No requirements</button>
+        <button type="button" onClick={() => onChange(['ipp'])} className="px-2 py-0.5 bg-neutral-950 border border-neutral-800 text-[10px] font-mono uppercase text-neutral-300 hover:bg-neutral-800 cursor-pointer">IPP</button>
+        <button type="button" onClick={() => onChange(IPP_ADVANCED)} className="px-2 py-0.5 bg-neutral-950 border border-neutral-800 text-[10px] font-mono uppercase text-neutral-300 hover:bg-neutral-800 cursor-pointer">IPP + Advanced</button>
+      </div>
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {selected.map((k) => (
+            <button type="button" key={k} onClick={() => toggle(k)} title="Click to remove" className="px-2 py-0.5 bg-[#5865F2]/20 border border-[#5865F2]/40 text-[10px] font-mono text-neutral-200 hover:bg-red-500/20 cursor-pointer">
+              {ROLE_OPTIONS.find((o) => o.key === k)?.label ?? k} x
+            </button>
+          ))}
+        </div>
+      )}
+      <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search roles..." className={inputClass} />
+      <div className="max-h-56 overflow-y-auto border border-neutral-800 bg-neutral-950 p-2 space-y-3">
+        {groups.map((g) => {
+          const list = selectable.filter((r) => r.group === g && (!search.trim() || r.label.toLowerCase().includes(search.trim().toLowerCase())));
+          if (!list.length) return null;
+          return (
+            <div key={g}>
+              <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 mb-1">{g}</p>
+              {list.map((r) => (
+                <label key={r.key} className="flex items-center gap-2 py-0.5 text-xs text-neutral-300 cursor-pointer">
+                  <input type="checkbox" checked={selected.includes(r.key)} onChange={() => toggle(r.key)} />
+                  {r.label}
+                </label>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-neutral-500">Members need <b>every</b> ticked role to book on. Leave empty for open training.</p>
+    </div>
+  );
+}
+
 export default function TrainerClient({
   divisions,
   requests,
   bars,
   canRequestRoles,
   canReview,
+  departments,
+  manage,
 }: {
   divisions: Division[];
   requests: RoleRequest[];
   bars: TrainingBar[];
   canRequestRoles: boolean;
   canReview: boolean;
+  departments: TrainingDepartment[];
+  manage: ManageTraining[];
 }) {
   const showRoles = canRequestRoles || canReview;
-  const [tab, setTab] = useState<'post' | 'roles' | 'bars'>('post');
+  const [tab, setTab] = useState<'post' | 'manage' | 'roles' | 'bars'>('post');
+  const [dept, setDept] = useState<TrainingDepartment>(departments[0] ?? 'MET');
+  const [requiredKeys, setRequiredKeys] = useState<string[]>(IPP_ADVANCED);
+  const [vcLabel, setVcLabel] = useState('');
+  const [edits, setEdits] = useState<Record<string, { keys: string[]; label: string }>>({});
+  const deptDivisions = divisions.filter((d) => divisionInDepartment(d, dept));
+  const deptTemplates = dept === 'MET' ? TRAINING_TEMPLATES : [];
+  const deptManage = manage.filter((m) => m.department === dept);
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<ActionResult | null>(null);
 
   // Controlled bits of the training form so templates can pre-fill them.
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [requiresIpp, setRequiresIpp] = useState(true);
   const [startTime, setStartTime] = useState('');
   const [month, setMonth] = useState(() => Number(londonToday().split('-')[1]));
   const [day, setDay] = useState(() => Number(londonToday().split('-')[2]));
@@ -57,9 +134,10 @@ export default function TrainerClient({
     setTemplateKey(t.key);
     setTitle(t.title);
     setDescription(t.description);
-    setRequiresIpp(t.requiresIpp);
-    // Every template defaults to the Emergency Response team (still changeable).
-    const ert = divisions.find((d) => /emergency response/i.test(d.name));
+    setRequiredKeys(t.requiredRoleKeys ?? (t.requiresIpp ? IPP_ADVANCED : []));
+    setVcLabel(t.vcLabel ?? defaultVcLabel(t.title));
+    // MET templates default to the Emergency Response team (still changeable).
+    const ert = deptDivisions.find((d) => /emergency response/i.test(d.name));
     if (ert) setDivisionId(ert.id);
   }
 
@@ -93,7 +171,8 @@ export default function TrainerClient({
     setStartTime('');
     setMonth(todayM);
     setDay(todayD);
-    setRequiresIpp(true);
+    setRequiredKeys(IPP_ADVANCED);
+    setVcLabel('');
   };
 
   return (
@@ -103,11 +182,14 @@ export default function TrainerClient({
         <div>
           <span className="text-[10px] font-mono text-[#5865F2] tracking-widest uppercase block mb-1">TRAINER PANEL</span>
           <h2 className="text-2xl font-bold tracking-tight text-neutral-100">Trainer Panel</h2>
-          <p className="text-xs text-neutral-400 mt-1">Post trainings from templates, bar people from a training{showRoles ? ' and manage role requests' : ''}.</p>
+          <p className="text-xs text-neutral-400 mt-1">Post trainings for {departments.map((d) => d).join(' / ')}, set what roles they need, bar people from a training{showRoles ? ' and manage role requests' : ''}.</p>
         </div>
         <div className="flex gap-2">
           <button onClick={() => setTab('post')} className={`${btnClass} ${tab === 'post' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
             Post Training
+          </button>
+          <button onClick={() => setTab('manage')} className={`${btnClass} ${tab === 'manage' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
+            Requirements
           </button>
           {showRoles && (
             <button onClick={() => setTab('roles')} className={`${btnClass} ${tab === 'roles' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
@@ -123,6 +205,29 @@ export default function TrainerClient({
         </div>
       </div>
 
+      {(tab === 'post' || tab === 'manage') && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-neutral-500">Section</span>
+          {departments.map((d) => (
+            <button
+              key={d}
+              onClick={() => {
+                setDept(d);
+                setDivisionId('');
+                setTemplateKey('');
+              }}
+              className={`px-4 py-2 border text-xs font-mono font-bold uppercase tracking-wider cursor-pointer ${
+                dept === d ? 'bg-[#5865F2] border-[#5865F2] text-white' : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:bg-neutral-800'
+              }`}
+              title={DEPARTMENT_LABELS[d]}
+            >
+              {d}
+            </button>
+          ))}
+          <span className="text-[11px] text-neutral-500">{DEPARTMENT_LABELS[dept]}</span>
+        </div>
+      )}
+
       {result && (
         <div
           className={`border p-3 text-xs font-mono ${
@@ -136,10 +241,15 @@ export default function TrainerClient({
       {tab === 'post' && (
         <form onSubmit={(e) => submit(e, createTraining, clearTraining)} className="bg-neutral-900 border border-neutral-800 p-6 space-y-4">
           <input type="hidden" name="templateKey" value={templateKey} />
+          <input type="hidden" name="department" value={dept} />
+          {requiredKeys.map((k) => (
+            <input key={k} type="hidden" name="requiredRole" value={k} />
+          ))}
           <div>
-            <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider mb-2">Templates</h3>
+            <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider mb-2">Templates · {dept}</h3>
+            {deptTemplates.length === 0 && <p className="text-[11px] text-neutral-500 mb-2">No {dept} templates yet - fill the form in by hand.</p>}
             <div className="flex flex-wrap gap-2">
-              {TRAINING_TEMPLATES.map((t) => (
+              {deptTemplates.map((t) => (
                 <button
                   type="button"
                   key={t.key}
@@ -162,7 +272,7 @@ export default function TrainerClient({
               <label className="block text-[11px] text-neutral-400 mb-1">Division (optional)</label>
               <select name="divisionId" value={divisionId} onChange={(e) => setDivisionId(e.target.value)} className={inputClass}>
                 <option value="">General</option>
-                {divisions.map((d) => (
+                {deptDivisions.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
                   </option>
@@ -203,10 +313,17 @@ export default function TrainerClient({
             <label className="block text-[11px] text-neutral-400 mb-1">Banner image URL (optional, https)</label>
             <input name="imageUrl" type="url" placeholder="https://..." className={inputClass} />
           </div>
-          <label className="flex items-center gap-2 text-xs text-neutral-300">
-            <input type="checkbox" name="requiresIpp" checked={requiresIpp} onChange={(e) => setRequiresIpp(e.target.checked)} />
-            Only IPP + Advanced (trained driver) can attend
-          </label>
+          <div className="border border-neutral-800 p-4 space-y-3">
+            <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">Requirements</h3>
+            <RequirementPicker selected={requiredKeys} onChange={setRequiredKeys} />
+          </div>
+          <div>
+            <label className="block text-[11px] text-neutral-400 mb-1">Training room name</label>
+            <input name="vcLabel" maxLength={60} value={vcLabel} onChange={(e) => setVcLabel(e.target.value)} placeholder={defaultVcLabel(title) || 'CED'} className={inputClass} />
+            <p className="text-[11px] text-neutral-500 mt-1">
+              The room will be renamed to <span className="font-mono text-neutral-300">{trainingVcName(vcLabel || defaultVcLabel(title) || 'Training')}</span> shortly before the start and put back when it ends.
+            </p>
+          </div>
           <label className="flex items-center gap-2 text-xs text-neutral-300">
             <input type="checkbox" name="ping" /> Ping the training role in Discord (silent 9pm-7am)
           </label>
@@ -214,6 +331,45 @@ export default function TrainerClient({
             {pending ? 'Posting...' : 'Post to website & Discord'}
           </button>
         </form>
+      )}
+
+      {tab === 'manage' && (
+        <div className="bg-neutral-900 border border-neutral-800 p-6 space-y-4">
+          <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">Upcoming {dept} trainings</h3>
+          {deptManage.length === 0 ? (
+            <p className="text-xs font-mono text-neutral-500">No upcoming {dept} trainings. Post one from the Post Training tab.</p>
+          ) : (
+            deptManage.map((m) => {
+              const edit = edits[m.id] ?? { keys: m.requiredKeys, label: m.vc_label ?? defaultVcLabel(m.title) };
+              const setEdit = (patch: Partial<{ keys: string[]; label: string }>) => setEdits((prev) => ({ ...prev, [m.id]: { ...edit, ...patch } }));
+              return (
+                <div key={m.id} className="bg-neutral-950 border border-neutral-800 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-neutral-200">
+                      <span className="font-mono font-bold">{m.id}</span> <span className="text-neutral-500">-</span> {m.title}
+                      <span className="text-neutral-500"> ({new Date(m.starts_at).toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' })} UK)</span>
+                    </div>
+                  </div>
+                  <RequirementPicker selected={edit.keys} onChange={(keys) => setEdit({ keys })} />
+                  <div>
+                    <label className="block text-[11px] text-neutral-400 mb-1">Training room name</label>
+                    <input maxLength={60} value={edit.label} onChange={(e) => setEdit({ label: e.target.value })} className={inputClass} />
+                    <p className="text-[11px] text-neutral-500 mt-1">
+                      <span className="font-mono text-neutral-300">{trainingVcName(edit.label || defaultVcLabel(m.title))}</span>
+                    </p>
+                  </div>
+                  <button
+                    disabled={pending}
+                    onClick={() => startTransition(async () => setResult(await updateTrainingRequirements(m.id, edit.keys, edit.label)))}
+                    className={btnClass}
+                  >
+                    {pending ? 'Saving...' : 'Save requirements'}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
       )}
 
       {tab === 'roles' && showRoles && (
