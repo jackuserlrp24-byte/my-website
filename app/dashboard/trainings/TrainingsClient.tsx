@@ -55,9 +55,11 @@ export default function TrainingsClient({ user, trainings, divisions, loadError 
         {user.isTrainer && (
           <Link
             href="/trainer"
-            className="px-4 py-2 bg-[#5865F2] hover:bg-[#4752c4] text-white text-xs font-mono font-medium uppercase tracking-wider transition-colors"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-4 py-2 bg-[#5865F2] hover:bg-[#4752c4] text-white text-xs font-mono font-medium uppercase tracking-wider"
           >
-            Trainer Panel
+            Trainer Panel &#8599;
           </Link>
         )}
       </div>
