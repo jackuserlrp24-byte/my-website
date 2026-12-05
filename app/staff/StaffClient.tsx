@@ -5,7 +5,7 @@ import LocalTime from '@/app/components/LocalTime';
 import { useServerStatus, type ServerPlayer } from '@/app/components/useServerStatus';
 import type { GuildMemberLite } from '@/lib/discord';
 import type { ActionResult, GameAction, ModerationAction, ModerationLog } from '@/lib/portal-types';
-import { getGameActions, getHistory, runWorldAction, searchMembers, takeAction } from './actions';
+import { getGameActions, getHistory, resolveInGamePlayer, revokeLog, runWorldAction, searchMembers, takeAction } from './actions';
 
 const inputClass =
   'w-full bg-neutral-950 border border-neutral-800 px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-[#5865F2]';
@@ -40,6 +40,20 @@ function splitGameName(name: string): { collar: string | null; rp: string } {
   const m = name.match(/^\s*\[([^\]]+)\]\s*(.*)$/);
   return m ? { collar: m[1].trim(), rp: m[2].trim() || name.trim() } : { collar: null, rp: name.trim() };
 }
+// A revoked warning / ban stays in the history; its reason just starts with this marker (see revokeLog in actions.ts).
+function parseRevoked(reason: string): { by: string; on: string; text: string } | null {
+  const m = (reason ?? '').match(/^\[REVOKED by (.+?) on (.+?)\]\s*([\s\S]*)$/);
+  return m ? { by: m[1], on: m[2], text: m[3] } : null;
+}
+type HistFilter = 'ALL' | ModerationAction;
+const FILTERS: { key: HistFilter; label: string }[] = [
+  { key: 'ALL', label: 'All' },
+  { key: 'NOTE', label: 'Notes' },
+  { key: 'WARN', label: 'Warns' },
+  { key: 'KICK', label: 'Kicks' },
+  { key: 'BAN', label: 'Bans' },
+  { key: 'UNBAN', label: 'Unbans' },
+];
 const ACTION_LABEL: Record<string, string> = { massdv: 'Mass DV', delnpcs: 'Del NPCs', delnpcvehicles: 'Del NPC cars' };
 const WORLD_TOOLS = [
   { kind: 'massdv', title: 'Mass DV', hint: 'Warns everyone, then after 30 seconds deletes every empty vehicle (and AI peds).', confirm: 'Run a Mass DV? Everyone gets a 30 second warning, then all empty vehicles are deleted.' },
@@ -56,12 +70,14 @@ const STATUS_STYLE: Record<GameAction['status'], string> = {
 
 export default function StaffClient({
   canModerate,
+  userName,
   recent,
   gameActions,
   topExtra,
 }: {
   topExtra?: React.ReactNode;
   canModerate: boolean;
+  userName?: string;
   recent: ModerationLog[];
   gameActions: GameAction[];
 }) {
@@ -78,7 +94,12 @@ export default function StaffClient({
   const [banHours, setBanHours] = useState(24);
   const [game, setGame] = useState<GameAction[]>(gameActions);
   const [gameQuery, setGameQuery] = useState('');
+  const [histFilter, setHistFilter] = useState<HistFilter>('ALL');
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [inGameAs, setInGameAs] = useState<ServerPlayer | null>(null);
   const [resolvingId, setResolvingId] = useState<number | null>(null);
+  const [manualId, setManualId] = useState('');
   const status = useServerStatus();
   const live = status.loaded ? { online: status.isOnline, count: status.players.length, max: status.maxClients } : null;
 
@@ -98,42 +119,105 @@ export default function StaffClient({
     return status.players.filter((p) => p.name.toLowerCase().includes(q) || String(p.id) === q || String(p.id).startsWith(q));
   }, [status.players, gameQuery]);
 
-  // Click someone in the in-game list: find their Discord account from their in-game name, then open them.
+  // Click someone in the in-game list: find their Discord account from their in-game name (the same text as their
+  // Discord nickname), then open their history.
   function pickPlayer(p: ServerPlayer) {
     setResolvingId(p.id);
     setResult(null);
     startTransition(async () => {
-      const { collar, rp } = splitGameName(p.name);
-      let found = await searchMembers(rp);
-      if (!found.length && collar) found = await searchMembers(collar);
+      const { members, exact } = await resolveInGamePlayer(p.name);
       setResolvingId(null);
-      if (found.length === 1) {
-        pick(found[0]);
-      } else if (found.length > 1) {
-        setQuery(rp);
-        setResults(found);
-        setResult({ ok: true, message: `${found.length} members match "${p.name}" - pick the right one below.` });
+      if (members.length && (exact || members.length === 1)) {
+        pick(members[0], p);
+      } else if (members.length > 1) {
+        setQuery(p.name);
+        setResults(members);
+        setResult({ ok: true, message: `${members.length} members could be "${p.name}" - pick one below or open unlinked.` });
       } else {
-        setQuery(rp);
-        setResults([]);
-        setResult({ ok: false, message: `Could not match "${p.name}" to a Discord member. Try the search box above.` });
+        // Still open the player panel so history, notes, IDs, bans & revokes are accessible
+        pick(
+          {
+            id: '',
+            name: p.name,
+            username: `ingame-${p.id}`,
+            avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png',
+            roles: [],
+          },
+          p
+        );
+      }
+    });
+  }
+
+  function revoke(h: ModerationLog) {
+    const what = h.action_type === 'BAN' ? 'ban' : 'warning';
+    const extra = h.action_type === 'BAN' ? ' They are unbanned wherever the ban was applied and sent a rejoin invite.' : '';
+    if (!confirm(`Revoke this ${what} for ${target?.name ?? 'this member'}?${extra} It stays in the history, marked as revoked.`)) return;
+    setRevokingId(String(h.id));
+    startTransition(async () => {
+      const r = await revokeLog(h.id);
+      setResult(r);
+      setRevokingId(null);
+      if (r.ok && target) {
+        const fresh = await getHistory(manualId || target.id, target.name);
+        setHistory(fresh);
+        setGame(await getGameActions());
+        setFeed((f) => {
+          const byId = new Map(fresh.map((x) => [String(x.id), x]));
+          const updated = f.map((x) => byId.get(String(x.id)) ?? x);
+          const have = new Set(updated.map((x) => String(x.id)));
+          const added = fresh.filter((x) => !have.has(String(x.id))).slice(0, 1);
+          return [...added, ...updated].slice(0, 30);
+        });
       }
     });
   }
 
   const actions: ModerationAction[] = canModerate ? ['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN'] : ['NOTE', 'WARN'];
-  const counts = (t: ModerationAction) => history.filter((h) => h.action_type === t).length;
+  const counts = (t: ModerationAction) => history.filter((h) => h.action_type === t && !parseRevoked(h.reason)).length;
+  const typeCount = (t: HistFilter) => (t === 'ALL' ? history.length : history.filter((h) => h.action_type === t).length);
+  const shownHistory = histFilter === 'ALL' ? history : history.filter((h) => h.action_type === histFilter);
+  const canRevoke = (h: ModerationLog) =>
+    !parseRevoked(h.reason) && (h.action_type === 'BAN' ? canModerate : h.action_type === 'WARN' ? canModerate || (!!userName && h.moderator_name === userName) : false);
+
+  function copy(text: string) {
+    const done = () => {
+      setCopied(text);
+      setTimeout(() => setCopied((c) => (c === text ? null : c)), 1500);
+    };
+    try {
+      navigator.clipboard.writeText(text).then(done, () => {});
+    } catch {}
+  }
 
   function search(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => setResults(await searchMembers(query)));
   }
 
-  function pick(m: GuildMemberLite) {
+  function pick(m: GuildMemberLite, from: ServerPlayer | null = null) {
     setTarget(m);
+    setManualId(m.id);
+    setInGameAs(from);
+    setHistFilter('ALL');
     setResults([]);
     setResult(null);
-    startTransition(async () => setHistory(await getHistory(m.id)));
+    startTransition(async () => setHistory(await getHistory(m.id, m.name)));
+  }
+
+  function linkDiscordId(e: React.FormEvent) {
+    e.preventDefault();
+    if (!target) return;
+    const cleanId = manualId.replace(/[<@!>]/g, '').trim();
+    if (!/^\d{17,20}$/.test(cleanId)) {
+      setResult({ ok: false, message: 'Enter a valid 17-20 digit Discord ID.' });
+      return;
+    }
+    startTransition(async () => {
+      const found = await searchMembers(cleanId);
+      const linked = found[0] ?? { ...target, id: cleanId };
+      pick({ ...linked, name: linked.name === 'Not in server' ? target.name : linked.name }, inGameAs);
+    });
   }
 
   function world(kind: string, confirmText: string) {
@@ -152,7 +236,7 @@ export default function StaffClient({
     if ((action === 'KICK' || action === 'BAN') && !confirm(`${action} ${target.name} ${placeText}?`)) return;
     const fd = new FormData();
     fd.set('action', action);
-    fd.set('targetId', target.id);
+    fd.set('targetId', (manualId || target.id).replace(/[<@!>]/g, '').trim());
     fd.set('targetName', target.name);
     fd.set('reason', reason);
     fd.set('scope', scope);
@@ -163,7 +247,7 @@ export default function StaffClient({
       if (r.ok) {
         setReason('');
         setGame(await getGameActions());
-        const h = await getHistory(target.id);
+        const h = await getHistory(manualId || target.id, target.name);
         setHistory(h);
         if (h[0]) setFeed((f) => [h[0], ...f].slice(0, 30));
       }
@@ -276,12 +360,31 @@ export default function StaffClient({
 
           {target && (
             <div className="bg-neutral-900 border border-neutral-800 p-6 space-y-4">
-              <div className="flex items-center gap-3 pb-3 border-b border-neutral-800">
+              <div className="flex flex-wrap items-center gap-3 pb-3 border-b border-neutral-800">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={target.avatarUrl} alt="" className="w-10 h-10 rounded-full border border-neutral-700" />
-                <div>
+                <div className="space-y-1">
                   <p className="text-sm font-bold text-neutral-100">{target.name}</p>
-                  <p className="text-[11px] font-mono text-neutral-500">{target.id}</p>
+                  <form onSubmit={linkDiscordId} className="text-[11px] font-mono text-neutral-500 flex flex-wrap items-center gap-2">
+                    <span>Discord ID:</span>
+                    <input
+                      value={manualId}
+                      onChange={(e) => setManualId(e.target.value)}
+                      placeholder="Paste Discord ID..."
+                      className="bg-neutral-950 border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200 w-44 focus:outline-none focus:border-[#5865F2]"
+                    />
+                    {manualId !== target.id && (
+                      <button type="submit" className="text-emerald-400 hover:text-white cursor-pointer">
+                        load
+                      </button>
+                    )}
+                    {target.id && (
+                      <button type="button" onClick={() => copy(target.id)} className="text-[#5865F2] hover:text-white cursor-pointer">
+                        {copied === target.id ? 'copied' : 'copy'}
+                      </button>
+                    )}
+                    {inGameAs && <span className="text-emerald-400">- in game as #{inGameAs.id}</span>}
+                  </form>
                 </div>
                 <div className="ml-auto flex gap-2 text-[10px] font-mono text-neutral-400">
                   <span>{counts('NOTE')} notes</span>
@@ -364,20 +467,55 @@ export default function StaffClient({
 
               <div>
                 <h4 className="text-[11px] font-mono text-neutral-400 uppercase tracking-widest mb-2">History ({history.length})</h4>
-                {history.length === 0 ? (
-                  <p className="text-xs font-mono text-neutral-600">Clean record.</p>
+                <div className="flex flex-wrap gap-1 mb-2">
+                  {FILTERS.map((f) => (
+                    <button
+                      type="button"
+                      key={f.key}
+                      onClick={() => setHistFilter(f.key)}
+                      className={`px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider border cursor-pointer ${
+                        histFilter === f.key ? 'bg-[#5865F2]/20 border-[#5865F2] text-neutral-100' : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:bg-neutral-800'
+                      }`}
+                    >
+                      {f.label} {typeCount(f.key)}
+                    </button>
+                  ))}
+                </div>
+                {shownHistory.length === 0 ? (
+                  <p className="text-xs font-mono text-neutral-600">{history.length === 0 ? 'Clean record.' : 'Nothing of that type.'}</p>
                 ) : (
-                  <div className="divide-y divide-neutral-800 border border-neutral-800">
-                    {history.map((h) => (
-                      <div key={String(h.id)} className="p-3 flex flex-col gap-1 bg-neutral-950">
-                        <div className="flex items-center gap-2 text-[11px] font-mono text-neutral-500">
-                          <Badge type={h.action_type} />
-                          <span>by {h.moderator_name}</span>
-                          <span className="ml-auto"><LocalTime iso={h.created_at} /></span>
+                  <div className="divide-y divide-neutral-800 border border-neutral-800 max-h-[520px] overflow-y-auto">
+                    {shownHistory.map((h) => {
+                      const rv = parseRevoked(h.reason);
+                      const id = String(h.id);
+                      return (
+                        <div key={id} className={`p-3 flex flex-col gap-1 bg-neutral-950 ${rv ? 'opacity-60' : ''}`}>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-neutral-500">
+                            <Badge type={h.action_type} />
+                            {rv && <span className="px-2 py-0.5 text-[10px] font-mono font-bold border bg-neutral-800 text-neutral-300 border-neutral-600">REVOKED</span>}
+                            <button type="button" title="Copy entry ID" onClick={() => copy(id)} className="hover:text-neutral-200 cursor-pointer">
+                              {copied === id ? 'copied' : `#${id.length > 8 ? id.slice(0, 8) : id}`}
+                            </button>
+                            <span>by {h.moderator_name}</span>
+                            <span className="ml-auto"><LocalTime iso={h.created_at} /></span>
+                          </div>
+                          <p className={`text-xs text-neutral-300 whitespace-pre-line ${rv ? 'line-through decoration-neutral-600' : ''}`}>{rv ? rv.text : h.reason}</p>
+                          {rv && <p className="text-[10px] font-mono text-neutral-500">Revoked by {rv.by} on {rv.on}</p>}
+                          {canRevoke(h) && (
+                            <div>
+                              <button
+                                type="button"
+                                disabled={pending}
+                                onClick={() => revoke(h)}
+                                className="mt-1 px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider border bg-neutral-900 border-neutral-700 text-neutral-300 hover:border-emerald-500/60 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
+                              >
+                                {revokingId === id ? 'Revoking...' : h.action_type === 'BAN' ? 'Revoke ban' : 'Revoke warning'}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <p className="text-xs text-neutral-300 whitespace-pre-line">{h.reason}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

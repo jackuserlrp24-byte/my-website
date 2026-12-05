@@ -38,6 +38,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
     <>
       <StaffClient
         canModerate={user.canModerate}
+        userName={user.name}
         recent={(data ?? []) as ModerationLog[]}
         gameActions={(game ?? []) as GameAction[]}
         topExtra={
