@@ -309,18 +309,17 @@ function handleAppealModal(body: Interaction & { data?: { custom_id?: string; co
   return finishAppeal(body, id, false, note);
 }
 
-/** Patrol Book On / Not Attending. Runs after Discord has been answered, so a slow lookup can never time the click out. */
-async function runPatrolButton(body: Interaction, customId: string, userNameLookup: Promise<string>, table: string, recordLabel: string) {
+type PatrolOutcome = { error: string } | { embed: Record<string, unknown> };
+
+/** Patrol Book On / Not Attending: saves the roster and builds the updated embed. Returns either an error message or the new embed. */
+async function computePatrol(body: Interaction, customId: string, userNameLookup: Promise<string>, table: string, recordLabel: string): Promise<PatrolOutcome> {
   const messageId = body.message?.id;
   // Name lookup and patrol lookup run side by side.
   const [{ data: patrol }, userName] = await Promise.all([
     supabase.from(table).select('*').eq('discord_message_id', messageId).maybeSingle(),
     userNameLookup,
   ]);
-  if (!patrol) {
-    await followUp(body, `Error: Could not locate active ${recordLabel} record for this message.`);
-    return;
-  }
+  if (!patrol) return { error: `Error: Could not locate active ${recordLabel} record for this message.` };
 
   let attending: string[] = patrol.attending || [];
   let unattending: string[] = patrol.unattending || [];
@@ -333,12 +332,11 @@ async function runPatrolButton(body: Interaction, customId: string, userNameLook
   const { error } = await supabase.from(table).update({ attending, unattending }).eq('id', patrol.id);
   if (error) {
     console.error('Patrol save failed:', error.message);
-    await followUp(body, 'Could not save that. Please try again.');
-    return;
+    return { error: 'Could not save that. Please try again.' };
   }
 
-  const bookedOnList = attending.length > 0 ? attending.map((n: string) => `• ${n}`).join('\n') : 'No personnel booked on yet.';
-  const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `• ${n}`).join('\n') : 'No personnel marked absent.';
+  const bookedOnList = attending.length > 0 ? attending.map((n: string) => `\u2022 ${n}`).join('\n') : 'No personnel booked on yet.';
+  const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `\u2022 ${n}`).join('\n') : 'No personnel marked absent.';
 
   const embed = (body.message?.embeds?.[0] || {}) as { fields?: { name: string; value: string; inline?: boolean }[] };
   if (embed.fields) {
@@ -348,8 +346,7 @@ async function runPatrolButton(body: Interaction, customId: string, userNameLook
       return field;
     });
   }
-
-  await editOriginal(body, { embeds: [embed] });
+  return { embed };
 }
 
 export const dynamic = 'force-dynamic';
@@ -469,16 +466,24 @@ export async function POST(request: Request) {
         return handleTrainingButton(body, customId, await resolveUserName(), discordId);
       }
 
-      // Patrols: acknowledge Discord straight away (3 second limit), then look the name up, save and edit the post.
-      defer(async () => {
-        try {
-          await runPatrolButton(body, customId, resolveUserName(), table, recordLabel);
-        } catch (e) {
-          console.error('Patrol button failed:', e);
-          await followUp(body, 'Something went wrong saving that. Please try again.');
-        }
+      // Patrols: do the work inside the 3 second window and answer with the updated post (type 7). If it is slow,
+      // answer Discord first (type 6) and finish in the background instead.
+      const job: Promise<PatrolOutcome> = computePatrol(body, customId, resolveUserName(), table, recordLabel).catch((e) => {
+        console.error('Patrol button failed:', e);
+        return { error: 'Something went wrong saving that. Please try again.' };
       });
-      console.log(`[interactions] patrol ack sent after ${Date.now() - t0}ms`);
+      const quick = await Promise.race([job, new Promise<null>((r) => setTimeout(() => r(null), 2200))]);
+      if (quick) {
+        console.log(`[interactions] patrol answered inline after ${Date.now() - t0}ms`);
+        if ('error' in quick) return reply(quick.error);
+        return NextResponse.json({ type: 7, data: { embeds: [quick.embed] } });
+      }
+      defer(async () => {
+        const out = await job;
+        if ('error' in out) await followUp(body, out.error);
+        else await editOriginal(body, { embeds: [out.embed] });
+      });
+      console.log(`[interactions] patrol slow, deferred after ${Date.now() - t0}ms`);
       return NextResponse.json({ type: 6 });
     }
 
