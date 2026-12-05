@@ -369,6 +369,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const t0 = Date.now();
   try {
     const signature = request.headers.get('x-signature-ed25519');
     const timestamp = request.headers.get('x-signature-timestamp');
@@ -385,6 +386,7 @@ export async function POST(request: Request) {
       DISCORD_PUBLIC_KEY
     );
 
+    console.log(`[interactions] signature checked in ${Date.now() - t0}ms, valid=${isValidRequest}`);
     if (!isValidRequest) {
       return new Response('Invalid request signature', { status: 401 });
     }
@@ -476,6 +478,7 @@ export async function POST(request: Request) {
           await followUp(body, 'Something went wrong saving that. Please try again.');
         }
       });
+      console.log(`[interactions] patrol ack sent after ${Date.now() - t0}ms`);
       return NextResponse.json({ type: 6 });
     }
 
