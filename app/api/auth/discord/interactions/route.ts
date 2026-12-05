@@ -322,6 +322,22 @@ async function runPatrolButton(body: Interaction, customId: string, userName: st
   await editOriginal(body, { embeds: [embed] });
 }
 
+export const dynamic = 'force-dynamic';
+
+/** Open this URL in a browser to check the endpoint is live and the settings it needs are present (no secrets are shown). */
+export async function GET() {
+  return NextResponse.json({
+    ok: true,
+    endpoint: 'discord-interactions',
+    publicKeySet: !!DISCORD_PUBLIC_KEY,
+    botTokenSet: !!DISCORD_BOT_TOKEN,
+    guildIdSet: !!DISCORD_GUILD_ID,
+    supabaseUrlSet: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
+    supabaseServiceKeySet: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
+    time: new Date().toISOString(),
+  });
+}
+
 export async function POST(request: Request) {
   try {
     const signature = request.headers.get('x-signature-ed25519');
@@ -344,6 +360,7 @@ export async function POST(request: Request) {
     }
 
     const body = JSON.parse(rawBody);
+    console.log('[interactions] received type', body.type, body.data?.custom_id ?? '');
 
     if (body.type === 1) {
       return NextResponse.json({ type: 1 });
