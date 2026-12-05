@@ -208,10 +208,10 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
   // Where the action is applied: Discord, the FiveM server, or both. Notes are portal-only.
   const rawScope = String(formData.get('scope') ?? 'discord');
   const scope: 'discord' | 'game' | 'both' = rawScope === 'game' || rawScope === 'both' ? rawScope : 'discord';
+  const isTimeout = action === 'TIMEOUT' || action === 'UNTIMEOUT';
   const toDiscord = action === 'NOTE' || isTimeout || scope !== 'game';
   const toGame = action !== 'NOTE' && !isTimeout && scope !== 'discord';
   const timeoutMinutes = Math.min(Math.max(Math.round(Number(formData.get('timeoutMinutes') ?? 0)) || 0, 0), 28 * 24 * 60);
-  const isTimeout = action === 'TIMEOUT' || action === 'UNTIMEOUT';
   const timeoutLabel = timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`;
   const banHours = Math.min(Math.max(Math.round(Number(formData.get('banHours') ?? 0)) || 0, 0), 24 * 365);
 
