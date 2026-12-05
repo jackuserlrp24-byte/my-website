@@ -260,12 +260,12 @@ export default async function DashboardLayout({
                 Profile
               </Link>
 
-              <Link
-                href="/"
+              <a
+                href="/api/auth/logout"
                 className="block px-4 py-2 text-xs font-semibold tracking-wider text-red-400 hover:bg-red-500/10 hover:text-red-300 uppercase transition-colors border-t border-neutral-800 mt-1 pt-2"
               >
                 Log Out
-              </Link>
+              </a>
             </div>
           </details>
         </div>

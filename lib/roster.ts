@@ -1,7 +1,6 @@
-import { DEVELOPER_ROLE_IDS, MANAGEMENT_ROLE_IDS, WHITELISTED_ROLES, supabaseAdmin } from '@/lib/portal';
-import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, TRAINER_ROLE_ID } from '@/lib/training-config';
-import { CIV_COMMAND_ROLE_ID, LAS_COMMAND_ROLE_ID, LAS_MEMBER_ROLE_ID, LFB_COMMAND_ROLE_ID } from '@/lib/departments';
-import { LAS_RANK_ROLE_IDS } from '@/lib/las-ranks';
+import { supabaseAdmin } from '@/lib/portal';
+import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, SILVER_ROLE_ID } from '@/lib/training-config';
+import { LAS_RANKS } from '@/lib/las-ranks';
 
 const API = 'https://discord.com/api/v10';
 
@@ -18,44 +17,45 @@ export interface RosterGroup {
   label: string;
   members: RosterMember[];
 }
+/** One top-level dropdown. Opening it shows its categories (each one a dropdown of its own). */
+export interface RosterSection {
+  key: string;
+  label: string;
+  groups: RosterGroup[];
+  count: number; // people in the section (counted once each)
+}
 
-const envList = (v: string | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+// Met Police COMMAND roster only. Rank roles, most senior first (the order people are sorted in).
+const RANKS: { id: string; label: string }[] = [
+  { id: '1533021612738089110', label: 'Commissioner' },
+  { id: '1533021613388464128', label: 'Deputy Commissioner' },
+  { id: '1533021613962956820', label: 'Assistant Commissioner' },
+  { id: '1533021614524989500', label: 'Deputy Assistant Commissioner' },
+  { id: '1533021615095414784', label: 'Commander' },
+  { id: GOLD_ROLE_ID, label: 'Gold Command' },
+  { id: SILVER_ROLE_ID, label: 'Silver Command' },
+  { id: BRONZE_ROLE_ID, label: 'Bronze Command' },
+].filter((r) => !!r.id);
 
-// Each group is one dropdown on the roster page. A person is listed once, under the first group they match (top = first).
-//   LFB and Civ Operations have no "member" role in the code yet: set DISCORD_LFB_MEMBER_ROLE_ID / DISCORD_CIV_MEMBER_ROLE_ID
-//   (comma-separate several IDs if needed). Their command roles are included automatically.
-const GROUPS: { key: string; label: string; ids: string[] }[] = [
-  {
-    key: 'slt',
-    label: 'Senior Leadership Team',
-    ids: [...MANAGEMENT_ROLE_IDS, GOLD_ROLE_ID, SILVER_ROLE_ID, BRONZE_ROLE_ID],
-  },
-  {
-    key: 'community',
-    label: 'Central Operations Community',
-    ids: [STAFF_ROLE_ID, TRAINER_ROLE_ID, DEV_ROLE_ID, ...DEVELOPER_ROLE_IDS],
-  },
-  {
-    key: 'las',
-    label: 'London Ambulance Service',
-    ids: [...LAS_RANK_ROLE_IDS, LAS_MEMBER_ROLE_ID, LAS_GOLD_ROLE_ID, LAS_COMMAND_ROLE_ID],
-  },
-  {
-    key: 'lfb',
-    label: 'London Fire Brigade',
-    ids: [...envList(process.env.DISCORD_LFB_MEMBER_ROLE_ID), LFB_COMMAND_ROLE_ID],
-  },
-  {
-    key: 'civ',
-    label: 'Civ Operations Command',
-    ids: [...envList(process.env.DISCORD_CIV_MEMBER_ROLE_ID), CIV_COMMAND_ROLE_ID],
-  },
-  {
-    key: 'met',
-    label: 'Metropolitan Police',
-    ids: WHITELISTED_ROLES,
-  },
-].map((g) => ({ ...g, ids: Array.from(new Set(g.ids.filter(Boolean))) }));
+// Division command teams. Someone who is on a division's command team is listed under that division
+// (under every division they command), with their rank shown beside their name.
+const DIVISIONS: { key: string; label: string; id: string }[] = [
+  { key: 'frontline', label: 'Frontline Command Team', id: '1532843318197747872' },
+  { key: 'mo8', label: 'MO8 Command Team', id: '1532843930176196788' },
+  { key: 'mo7', label: 'MO7 Command Team', id: '1532843862165422313' },
+  { key: 'mo3', label: 'MO3 Command Team', id: '1532843695815135443' },
+  { key: 'mo2', label: 'MO2 Command Team', id: '1532843761732681820' },
+  { key: 'mo19', label: 'MO19 Command Team', id: '1532845445993468034' },
+];
+
+// London Ambulance Service categories. A person is listed under every category they hold, with their LAS rank beside them.
+const LAS_CATEGORIES: { key: string; label: string; id: string }[] = [
+  { key: 'las-gold', label: 'Gold Command', id: LAS_GOLD_ROLE_ID },
+  { key: 'las-command', label: 'LAS Command Team', id: '1545761296606036028' },
+  { key: 'las-mact', label: 'MACT Command Team', id: '1556757496461402203' },
+  { key: 'las-heart', label: 'HEART Command Team', id: '1545761433592135690' },
+  { key: 'las-hems', label: 'HEMS Command Team', id: '1545761524407336980' },
+];
 
 interface RawMember {
   nick?: string | null;
@@ -72,13 +72,9 @@ async function discord<T>(path: string): Promise<{ ok: boolean; status: number; 
   }
 }
 
-export async function getRoster(): Promise<{ groups: RosterGroup[]; total: number; error: string | null }> {
+export async function getRoster(): Promise<{ sections: RosterSection[]; total: number; error: string | null }> {
   const guild = process.env.DISCORD_GUILD_ID;
-  if (!process.env.DISCORD_BOT_TOKEN || !guild) return { groups: [], total: 0, error: 'DISCORD_BOT_TOKEN / DISCORD_GUILD_ID are not set.' };
-
-  const rolesRes = await discord<{ id: string; name: string; position: number }[]>(`/guilds/${guild}/roles`);
-  const roleName = new Map((rolesRes.data ?? []).map((r) => [r.id, r.name]));
-  const rolePos = new Map((rolesRes.data ?? []).map((r) => [r.id, r.position]));
+  if (!process.env.DISCORD_BOT_TOKEN || !guild) return { sections: [], total: 0, error: 'DISCORD_BOT_TOKEN / DISCORD_GUILD_ID are not set.' };
 
   // Members come in pages of 1000. This needs the "Server Members Intent" switched on for the bot.
   const members: RawMember[] = [];
@@ -88,7 +84,7 @@ export async function getRoster(): Promise<{ groups: RosterGroup[]; total: numbe
     if (!r.ok || !r.data) {
       if (page === 0) {
         return {
-          groups: [],
+          sections: [],
           total: 0,
           error:
             r.status === 403
@@ -110,26 +106,67 @@ export async function getRoster(): Promise<{ groups: RosterGroup[]; total: numbe
     for (const w of data ?? []) rp.set(String(w.discord_id), { rp_name: w.rp_name ?? null, collar_number: w.collar_number != null ? String(w.collar_number) : null });
   } catch {}
 
-  const groups: RosterGroup[] = GROUPS.map((g) => ({ key: g.key, label: g.label, members: [] }));
+  const groups: RosterGroup[] = [
+    { key: 'ranks', label: 'Command Ranks', members: [] },
+    ...DIVISIONS.map((d) => ({ key: d.key, label: d.label, members: [] as RosterMember[] })),
+  ];
+  const rankIndex = (roles: string[]) => {
+    const i = RANKS.findIndex((r) => roles.includes(r.id));
+    return i < 0 ? 99 : i;
+  };
+  const sortKey = new Map<string, number>();
+
   for (const m of members) {
     if (!m.user || m.user.bot) continue;
     const roles = m.roles ?? [];
-    const gi = GROUPS.findIndex((g) => g.ids.some((id) => roles.includes(id)));
-    if (gi < 0) continue;
+    const rank = rankIndex(roles);
+    const divs = DIVISIONS.filter((d) => roles.includes(d.id));
+    if (rank === 99 && divs.length === 0) continue; // not command: not on this roster
+
     const w = rp.get(m.user.id);
-    groups[gi].members.push({
+    const entry: RosterMember = {
       id: m.user.id,
       name: m.nick || m.user.global_name || m.user.username,
       avatarUrl: m.user.avatar ? `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png',
       rpName: w?.rp_name ?? null,
       collar: w?.collar_number ?? null,
-      roleNames: roles
-        .filter((r) => roleName.has(r))
-        .sort((a, b) => (rolePos.get(b) ?? 0) - (rolePos.get(a) ?? 0))
-        .slice(0, 3)
-        .map((r) => roleName.get(r)!),
-    });
+      roleNames: rank === 99 ? [] : [RANKS[rank].label],
+    };
+    sortKey.set(m.user.id, rank);
+    // Under their division(s); only people with a rank but no division go under "Command Ranks".
+    if (divs.length === 0) groups[0].members.push(entry);
+    else for (const d of divs) groups[1 + DIVISIONS.indexOf(d)].members.push(entry);
   }
-  for (const g of groups) g.members.sort((a, b) => a.name.localeCompare(b.name));
-  return { groups, total: members.filter((m) => !m.user?.bot).length, error: null };
+  // Most senior rank first, then by name.
+  for (const g of groups) g.members.sort((a, b) => (sortKey.get(a.id) ?? 99) - (sortKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
+
+  // ---- London Ambulance Service ----
+  const lasGroups: RosterGroup[] = LAS_CATEGORIES.map((c) => ({ key: c.key, label: c.label, members: [] }));
+  const lasKey = new Map<string, number>();
+  for (const m of members) {
+    if (!m.user || m.user.bot) continue;
+    const roles = m.roles ?? [];
+    const cats = LAS_CATEGORIES.filter((c) => c.id && roles.includes(c.id));
+    if (cats.length === 0) continue;
+    const best = LAS_RANKS.filter((r) => roles.includes(r.id)).sort((a, b) => a.level - b.level)[0]; // level 0 = most senior
+    const w = rp.get(m.user.id);
+    const entry: RosterMember = {
+      id: m.user.id,
+      name: m.nick || m.user.global_name || m.user.username,
+      avatarUrl: m.user.avatar ? `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png',
+      rpName: w?.rp_name ?? null,
+      collar: w?.collar_number ?? null,
+      roleNames: best ? [best.name] : [],
+    };
+    lasKey.set(m.user.id, best ? best.level : 99);
+    for (const c of cats) lasGroups[LAS_CATEGORIES.indexOf(c)].members.push(entry);
+  }
+  for (const g of lasGroups) g.members.sort((a, b) => (lasKey.get(a.id) ?? 99) - (lasKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
+
+  const unique = (gs: RosterGroup[]) => new Set(gs.flatMap((g) => g.members.map((m) => m.id))).size;
+  const sections: RosterSection[] = [
+    { key: 'slt', label: 'Senior Leadership Team', groups, count: unique(groups) },
+    { key: 'las', label: 'London Ambulance Service', groups: lasGroups, count: unique(lasGroups) },
+  ];
+  return { sections, total: members.filter((m) => !m.user?.bot).length, error: null };
 }

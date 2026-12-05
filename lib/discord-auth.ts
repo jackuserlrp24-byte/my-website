@@ -58,6 +58,15 @@ export function setSessionCookie(res: NextResponse, value: object) {
   res.cookies.delete(LEGACY_SESSION_COOKIE); // drop the old forgeable cookie
 }
 
+/** Log out: expire the session cookie (both the shared-domain one and any host-only one) and the old legacy cookie. */
+export function clearSessionCookie(res: NextResponse) {
+  const base = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/', maxAge: 0 };
+  res.cookies.set(SESSION_COOKIE, '', { ...base, domain: cookieDomain() });
+  res.cookies.set(SESSION_COOKIE, '', base); // host-only copy, if one ever existed
+  res.cookies.delete(LEGACY_SESSION_COOKIE);
+  res.cookies.delete(NEXT_COOKIE);
+}
+
 /** Retry on Discord rate limits / transient 5xx so a login never fails just because of a blip. */
 export async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
   let last: Response | null = null;
