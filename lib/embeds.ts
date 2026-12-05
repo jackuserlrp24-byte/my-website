@@ -169,7 +169,21 @@ export function civApplicationsPayload(all: Division[]) {
         timestamp: new Date().toISOString(),
       },
     ],
-    components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Apply on Portal', url: `${PORTAL_URL}/dashboard/divisions` }] }],
+    components: [
+      {
+        type: 1,
+        components: [
+          // One Apply button per open application (Discord allows 5 per row: 4 applications + the portal link).
+          ...open.slice(0, 4).map((d) => ({
+            type: 2,
+            style: 3,
+            label: open.length === 1 ? 'Apply' : `Apply: ${d.name}`.slice(0, 80),
+            custom_id: `civ_apply:${d.id}`,
+          })),
+          { type: 2, style: 5, label: 'Apply on Portal', url: `${PORTAL_URL}/dashboard/divisions` },
+        ],
+      },
+    ],
   };
 }
 

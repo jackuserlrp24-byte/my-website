@@ -7,6 +7,8 @@ import { reviewRoleRequest } from '@/lib/role-requests';
 import { reviewAppeal } from '@/lib/appeals';
 import { cantMakeRow, leftPickerComponents, roleRequestPayload, trainingDmPayload, trainingPayload } from '@/lib/embeds';
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
+import { CIV_APPLY_PREFIX, civApplyWelcomePayload } from '@/lib/civ-application';
+import type { Division } from '@/lib/portal-types';
 import type { Training } from '@/lib/portal-types';
 
 const supabase = createClient(
@@ -310,6 +312,11 @@ export async function POST(request: Request) {
 
     if (body.type === 3) {
       const customId = body.data?.custom_id;
+      if (customId?.startsWith(CIV_APPLY_PREFIX)) {
+        const { data: div } = await supabaseAdmin.from('divisions').select('*').eq('id', customId.slice(CIV_APPLY_PREFIX.length)).maybeSingle();
+        if (!div) return reply('That application could not be found. It may have been removed.');
+        return NextResponse.json({ type: 4, data: civApplyWelcomePayload(div as Division) });
+      }
       if (customId?.startsWith('rolereq_')) {
         return handleRoleRequestButton(body, customId);
       }
