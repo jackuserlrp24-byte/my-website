@@ -75,17 +75,17 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   ];
 
   let discordMessageId = null;
+  let clearNote = '';
   if (DISCORD_BOT_TOKEN) {
-    // A real patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
-    // Test patrols never clear it (they would delete real announcements).
-    if (!isTest) {
-      try {
-        await clearChannelMessages(TARGET_CHANNEL_ID);
-        // Those old posts are gone, so forget their message ids.
-        await supabaseAdmin.from('patrols').update({ discord_message_id: null }).not('discord_message_id', 'is', null);
-      } catch (e) {
-        console.error('Could not clear the patrol channel:', e);
-      }
+    // A new patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
+    try {
+      const cleared = await clearChannelMessages(TARGET_CHANNEL_ID);
+      clearNote = cleared.error ? ` Could not clear the old messages: ${cleared.error}.` : cleared.removed ? ` Cleared ${cleared.removed} old message${cleared.removed === 1 ? '' : 's'}.` : '';
+      // Those old posts are gone, so forget their message ids.
+      if (!cleared.error) await supabaseAdmin.from('patrols').update({ discord_message_id: null }).not('discord_message_id', 'is', null);
+    } catch (e) {
+      console.error('Could not clear the patrol channel:', e);
+      clearNote = ' Could not clear the old messages.';
     }
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
@@ -125,7 +125,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   revalidatePath('/dashboard/patrols');
   return {
     ok: true,
-    message: discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.` : `${patrolId} saved, but it could not be posted to Discord.`,
+    message: discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.${clearNote}` : `${patrolId} saved, but it could not be posted to Discord.`,
   };
 }
 

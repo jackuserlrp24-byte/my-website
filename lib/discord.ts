@@ -458,19 +458,34 @@ const snowflakeMs = (id: string) => Number((BigInt(id) >> BigInt(22)) + BigInt(1
 /**
  * Deletes everything in a channel (needs the bot's Manage Messages permission). Messages under 14 days old go in bulk
  * (one request per 100); older ones can only be deleted one at a time, so at most `maxOld` of those per run.
- * Returns how many messages were removed.
+ * Returns how many messages were removed and, if something went wrong, why.
  */
-export async function clearChannelMessages(channelId: string, maxOld = 15): Promise<number> {
-  if (!process.env.DISCORD_BOT_TOKEN) return 0;
+export async function clearChannelMessages(channelId: string, maxOld = 15): Promise<{ removed: number; error: string | null }> {
+  if (!process.env.DISCORD_BOT_TOKEN) return { removed: 0, error: 'no bot token' };
   let removed = 0;
+  let error: string | null = null;
   let oldLeft = maxOld;
   const cutoff = Date.now() - 13.5 * 24 * 3600 * 1000;
 
   for (let page = 0; page < 6; page++) {
-    const msgs = await listChannelMessages(channelId);
+    let msgs: ChannelMessageLite[] = [];
+    try {
+      const res = await fetch(`${API}/channels/${channelId}/messages?limit=100`, { headers: headers() });
+      if (!res.ok) {
+        error = `could not read the channel (Discord ${res.status}) - the bot needs View Channel + Read Message History`;
+        break;
+      }
+      const rows = (await res.json()) as { id: string }[];
+      msgs = rows.map((m) => ({ id: m.id, authorId: null, referencesId: null }));
+    } catch (e) {
+      error = `could not read the channel: ${String(e)}`;
+      break;
+    }
     if (!msgs.length) break;
+
     const recent = msgs.filter((m) => snowflakeMs(m.id) > cutoff).map((m) => m.id);
     const old = msgs.filter((m) => snowflakeMs(m.id) <= cutoff).map((m) => m.id);
+    let progress = 0;
 
     if (recent.length >= 2) {
       try {
@@ -479,22 +494,34 @@ export async function clearChannelMessages(channelId: string, maxOld = 15): Prom
           headers: headers(),
           body: JSON.stringify({ messages: recent }),
         });
-        if (res.ok) removed += recent.length;
-        else console.error('Bulk delete failed:', res.status, await res.text());
+        if (res.ok) {
+          removed += recent.length;
+          progress += recent.length;
+        } else {
+          error = `Discord refused the delete (${res.status}) - give the bot the Manage Messages permission in the patrol channel`;
+          console.error('Bulk delete failed:', res.status, await res.text());
+        }
       } catch (e) {
-        console.error('Bulk delete error:', e);
+        error = `delete failed: ${String(e)}`;
       }
     } else if (recent.length === 1) {
-      if (await deleteMessageChecked(channelId, recent[0])) removed++;
+      if (await deleteMessageChecked(channelId, recent[0])) {
+        removed++;
+        progress++;
+      } else error = 'Discord refused the delete - give the bot the Manage Messages permission in the patrol channel';
     }
 
     for (const id of old) {
       if (oldLeft <= 0) break;
       oldLeft--;
-      if (await deleteMessageChecked(channelId, id)) removed++;
+      if (await deleteMessageChecked(channelId, id)) {
+        removed++;
+        progress++;
+      }
       await new Promise((r) => setTimeout(r, 350));
     }
-    if (recent.length < 2 && (old.length === 0 || oldLeft <= 0)) break;
+    if (!progress || error) break; // nothing more could be removed
+    if (msgs.length < 100 && recent.length + old.length === msgs.length && oldLeft > 0) break; // that was the last page
   }
-  return removed;
+  return { removed, error };
 }
