@@ -1,6 +1,6 @@
 import { revalidatePath } from 'next/cache';
 import { supabaseAdmin } from '@/lib/portal';
-import { deleteMessageChecked } from '@/lib/discord';
+import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
@@ -76,6 +76,17 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   let discordMessageId = null;
   if (DISCORD_BOT_TOKEN) {
+    // A real patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
+    // Test patrols never clear it (they would delete real announcements).
+    if (!isTest) {
+      try {
+        await clearChannelMessages(TARGET_CHANNEL_ID);
+        // Those old posts are gone, so forget their message ids.
+        await supabaseAdmin.from('patrols').update({ discord_message_id: null }).not('discord_message_id', 'is', null);
+      } catch (e) {
+        console.error('Could not clear the patrol channel:', e);
+      }
+    }
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },

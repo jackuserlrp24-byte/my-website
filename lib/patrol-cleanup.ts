@@ -3,7 +3,7 @@ import { deleteMessageChecked } from '@/lib/discord';
 import { londonLocalToUtc } from '@/lib/london-time';
 
 // Same channel lib/patrol-post.ts posts to.
-const PATROL_CHANNEL_ID = '1532786346920247398';
+export const PATROL_CHANNEL_ID = '1532786346920247398';
 const PAUSE_MS = 400;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -11,7 +11,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Patrol dates are free text ("Friday, 2 Oct", "2026-10-02", "02/10"). Best effort -> YYYY-MM-DD, or null. */
-function parsePatrolDate(text: string | null, createdAt: Date): string | null {
+export function parsePatrolDate(text: string | null, createdAt: Date): string | null {
   const t = (text || '').trim();
   if (!t) return null;
   const baseYear = createdAt.getUTCFullYear();
@@ -46,7 +46,7 @@ function parsePatrolDate(text: string | null, createdAt: Date): string | null {
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 
-const parseClock = (s: string | undefined): string | null => {
+export const parseClock = (s: string | undefined): string | null => {
   const x = (s || '').match(/(\d{1,2})[:.]?(\d{2})/);
   if (!x || +x[1] > 23 || +x[2] > 59) return null;
   return `${pad(+x[1])}:${pad(+x[2])}`;

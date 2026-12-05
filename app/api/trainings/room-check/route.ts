@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/portal';
 import { getVoiceChannelId } from '@/lib/discord';
+import { sendPatrolReminders } from '@/lib/patrol-remind';
 import { markTrainingComplete } from '@/lib/training-complete';
 import { applyTrainingRoomName, applyTrainingRoomStatus, restoreTrainingRoomName } from '@/lib/training-vc';
 import type { Training } from '@/lib/portal-types';
@@ -73,6 +74,11 @@ export async function GET(req: Request) {
 
   const now = Date.now();
   const names = await syncRoomNames(now);
+  // Piggy-back the patrol "starts in 5 minutes" ping on this every-minute check.
+  const patrolReminders = await sendPatrolReminders().catch((e) => {
+    console.error('Patrol reminders failed:', e);
+    return { checked: 0, sent: 0 };
+  });
   const { data, error } = await supabaseAdmin
     .from('trainings')
     .select('*')
@@ -81,7 +87,7 @@ export async function GET(req: Request) {
     .is('cancelled_at', null)
     .lte('starts_at', new Date(now).toISOString())
     .gte('starts_at', new Date(now - 12 * 3600 * 1000).toISOString());
-  if (error) return NextResponse.json({ ok: true, checked: 0, note: 'room columns missing - run supabase/training-rooms.sql', names });
+  if (error) return NextResponse.json({ ok: true, checked: 0, note: 'room columns missing - run supabase/training-rooms.sql', names, patrolReminders });
 
   let completed = 0;
   const trainings = (data ?? []) as Training[];
@@ -112,5 +118,5 @@ export async function GET(req: Request) {
     if (out.ok) completed++;
   }
 
-  return NextResponse.json({ ok: true, checked: trainings.length, completed, names });
+  return NextResponse.json({ ok: true, checked: trainings.length, completed, names, patrolReminders });
 }

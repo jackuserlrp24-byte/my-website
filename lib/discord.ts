@@ -450,3 +450,51 @@ export async function getVoiceChannelId(userId: string): Promise<string | null |
     return undefined;
   }
 }
+
+
+/** Discord snowflake -> when the message was sent (ms). */
+const snowflakeMs = (id: string) => Number((BigInt(id) >> BigInt(22)) + BigInt(1420070400000));
+
+/**
+ * Deletes everything in a channel (needs the bot's Manage Messages permission). Messages under 14 days old go in bulk
+ * (one request per 100); older ones can only be deleted one at a time, so at most `maxOld` of those per run.
+ * Returns how many messages were removed.
+ */
+export async function clearChannelMessages(channelId: string, maxOld = 15): Promise<number> {
+  if (!process.env.DISCORD_BOT_TOKEN) return 0;
+  let removed = 0;
+  let oldLeft = maxOld;
+  const cutoff = Date.now() - 13.5 * 24 * 3600 * 1000;
+
+  for (let page = 0; page < 6; page++) {
+    const msgs = await listChannelMessages(channelId);
+    if (!msgs.length) break;
+    const recent = msgs.filter((m) => snowflakeMs(m.id) > cutoff).map((m) => m.id);
+    const old = msgs.filter((m) => snowflakeMs(m.id) <= cutoff).map((m) => m.id);
+
+    if (recent.length >= 2) {
+      try {
+        const res = await fetch(`${API}/channels/${channelId}/messages/bulk-delete`, {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ messages: recent }),
+        });
+        if (res.ok) removed += recent.length;
+        else console.error('Bulk delete failed:', res.status, await res.text());
+      } catch (e) {
+        console.error('Bulk delete error:', e);
+      }
+    } else if (recent.length === 1) {
+      if (await deleteMessageChecked(channelId, recent[0])) removed++;
+    }
+
+    for (const id of old) {
+      if (oldLeft <= 0) break;
+      oldLeft--;
+      if (await deleteMessageChecked(channelId, id)) removed++;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    if (recent.length < 2 && (old.length === 0 || oldLeft <= 0)) break;
+  }
+  return removed;
+}
