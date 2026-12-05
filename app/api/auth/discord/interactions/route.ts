@@ -27,6 +27,32 @@ type Interaction = {
   message?: { id?: string; embeds?: Record<string, unknown>[] };
 };
 
+
+/**
+ * Run work AFTER Discord has been answered (Discord gives us 3 seconds). On Cloudflare the worker is killed as soon as
+ * the response is sent unless the work is registered with ctx.waitUntil, so use that directly when it exists and only
+ * fall back to Next's after() elsewhere (Vercel / local).
+ */
+function defer(task: () => Promise<void>) {
+  const run = async () => {
+    try {
+      await task();
+    } catch (e) {
+      console.error('Deferred interaction task failed:', e);
+    }
+  };
+  try {
+    const cf = (globalThis as Record<symbol, unknown>)[Symbol.for('__cloudflare-context__')] as
+      | { ctx?: { waitUntil?: (p: Promise<unknown>) => void } }
+      | undefined;
+    if (cf?.ctx?.waitUntil) {
+      cf.ctx.waitUntil(run());
+      return;
+    }
+  } catch {}
+  after(run);
+}
+
 const reply = (content: string) => NextResponse.json({ type: 4, data: { content, flags: 64 } });
 
 async function handleTrainingButton(body: Interaction, customId: string, userName: string, discordId: string) {
@@ -87,7 +113,7 @@ async function handleTrainingButton(body: Interaction, customId: string, userNam
   }
 
   // Answer Discord straight away (3s limit), then DM + confirm privately.
-  after(async () => {
+  defer(async () => {
     const sent = await sendDm(discordId, trainingDmPayload(training, divName));
     if (body.application_id && body.token) {
       await fetch(`https://discord.com/api/v10/webhooks/${body.application_id}/${body.token}`, {
@@ -143,7 +169,7 @@ async function handleTrainingLeft(body: Interaction & { data?: { values?: string
       ? (body.data?.values ?? []).filter((id) => (t.attending_ids ?? []).includes(id))
       : [];
 
-  after(async () => {
+  defer(async () => {
     const removedNames: string[] = [];
     if (picked.length) {
       const names = await Promise.all(picked.map(async (id) => (await getGuildMember(id))?.name ?? `<@${id}>`));
@@ -216,7 +242,7 @@ async function followUp(body: Interaction, content: string) {
 
 /** Runs after we have already answered Discord (deferred), because unbanning + DMing can take longer than 3 seconds. */
 function finishAppeal(body: Interaction, id: string, accept: boolean, note: string) {
-  after(async () => {
+  defer(async () => {
     const result = await reviewAppeal(id, accept, reviewerName(body), note);
     if (!result.ok) return followUp(body, result.message);
 
@@ -284,9 +310,13 @@ function handleAppealModal(body: Interaction & { data?: { custom_id?: string; co
 }
 
 /** Patrol Book On / Not Attending. Runs after Discord has been answered, so a slow lookup can never time the click out. */
-async function runPatrolButton(body: Interaction, customId: string, userName: string, table: string, recordLabel: string) {
+async function runPatrolButton(body: Interaction, customId: string, userNameLookup: Promise<string>, table: string, recordLabel: string) {
   const messageId = body.message?.id;
-  const { data: patrol } = await supabase.from(table).select('*').eq('discord_message_id', messageId).maybeSingle();
+  // Name lookup and patrol lookup run side by side.
+  const [{ data: patrol }, userName] = await Promise.all([
+    supabase.from(table).select('*').eq('discord_message_id', messageId).maybeSingle(),
+    userNameLookup,
+  ]);
   if (!patrol) {
     await followUp(body, `Error: Could not locate active ${recordLabel} record for this message.`);
     return;
@@ -438,10 +468,9 @@ export async function POST(request: Request) {
       }
 
       // Patrols: acknowledge Discord straight away (3 second limit), then look the name up, save and edit the post.
-      after(async () => {
+      defer(async () => {
         try {
-          const userName = await resolveUserName();
-          await runPatrolButton(body, customId, userName, table, recordLabel);
+          await runPatrolButton(body, customId, resolveUserName(), table, recordLabel);
         } catch (e) {
           console.error('Patrol button failed:', e);
           await followUp(body, 'Something went wrong saving that. Please try again.');
