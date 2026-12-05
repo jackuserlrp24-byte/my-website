@@ -1,5 +1,5 @@
 import { MANAGEMENT_ROLE_IDS, supabaseAdmin } from '@/lib/portal';
-import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID } from '@/lib/training-config';
+import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID } from '@/lib/training-config';
 import { CIV_COMMAND_ROLE_ID, LFB_COMMAND_ROLE_ID } from '@/lib/departments';
 import { LAS_RANKS } from '@/lib/las-ranks';
 
@@ -60,10 +60,12 @@ const LAS_CATEGORIES: { key: string; label: string; id: string }[] = [
 
 const envList = (v: string | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-// Senior Leadership Team categories (a person is listed under every category they hold).
+// Senior Leadership Team categories. A person is listed under the first one they match (top = first), not several.
+const MASTER_ROLE_ID = '1497557905275224149'; // listed under Ownership
 const SLT_CATEGORIES: { key: string; label: string; ids: string[] }[] = [
-  { key: 'slt-ownership', label: 'Ownership', ids: OWNERSHIP_ROLE_IDS },
-  { key: 'slt-management', label: 'Management', ids: MANAGEMENT_ROLE_IDS.filter((r) => !OWNERSHIP_ROLE_IDS.includes(r)) },
+  { key: 'slt-ownership', label: 'Ownership', ids: [MASTER_ROLE_ID, ...OWNERSHIP_ROLE_IDS] },
+  { key: 'slt-management', label: 'Management', ids: MANAGEMENT_ROLE_IDS.filter((r) => r !== MASTER_ROLE_ID && !OWNERSHIP_ROLE_IDS.includes(r)) },
+  { key: 'slt-developer', label: 'Developer', ids: [DEV_ROLE_ID] },
 ];
 
 // London Fire Brigade, with Civ Operations as a category under it.
@@ -125,7 +127,6 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
 
   const groups: RosterGroup[] = [
     { key: 'gold', label: 'Gold Command', members: [] },
-    { key: 'ranks', label: 'Command Ranks', members: [] },
     ...DIVISIONS.map((d) => ({ key: d.key, label: d.label, members: [] as RosterMember[] })),
   ];
   const rankIndex = (roles: string[]) => {
@@ -151,11 +152,10 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
       roleNames: rank === 99 ? [] : [RANKS[rank].label],
     };
     sortKey.set(m.user.id, rank);
-    // Otherwise under their division(s); people with a rank but no division go under "Command Ranks".
+    // Otherwise under their division(s). Someone with a rank but no division command role is not listed.
     // Gold Command holders go in the Gold Command category only (wherever else they might also sit).
     if (roles.includes(GOLD_ROLE_ID)) groups[0].members.push(entry);
-    else if (divs.length === 0) groups[1].members.push(entry);
-    else for (const d of divs) groups[2 + DIVISIONS.indexOf(d)].members.push(entry);
+    else for (const d of divs) groups[1 + DIVISIONS.indexOf(d)].members.push(entry);
   }
   // Most senior rank first, then by name.
   for (const g of groups) g.members.sort((a, b) => (sortKey.get(a.id) ?? 99) - (sortKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
@@ -187,7 +187,7 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
   for (const g of lasGroups) g.members.sort((a, b) => (lasKey.get(a.id) ?? 99) - (lasKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
 
   // ---- Senior Leadership Team + London Fire Brigade (simple role-based categories) ----
-  const byRoles = (defs: { key: string; label: string; ids: string[] }[]): RosterGroup[] => {
+  const byRoles = (defs: { key: string; label: string; ids: string[] }[], exclusive = false): RosterGroup[] => {
     const out: RosterGroup[] = defs.map((d) => ({ key: d.key, label: d.label, members: [] }));
     for (const m of members) {
       if (!m.user || m.user.bot) continue;
@@ -201,14 +201,13 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
         collar: w?.collar_number ?? null,
         roleNames: [],
       };
-      defs.forEach((d, i) => {
-        if (d.ids.filter(Boolean).some((id) => roles.includes(id))) out[i].members.push(entry);
-      });
+      const hits = defs.map((d, i) => (d.ids.filter(Boolean).some((id) => roles.includes(id)) ? i : -1)).filter((i) => i >= 0);
+      for (const i of exclusive ? hits.slice(0, 1) : hits) out[i].members.push(entry);
     }
     for (const g of out) g.members.sort((a, b) => a.name.localeCompare(b.name));
     return out;
   };
-  const sltGroups = byRoles(SLT_CATEGORIES);
+  const sltGroups = byRoles(SLT_CATEGORIES, true);
   const lfbGroups = byRoles(LFB_CATEGORIES);
 
   const unique = (gs: RosterGroup[]) => new Set(gs.flatMap((g) => g.members.map((m) => m.id))).size;
