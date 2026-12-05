@@ -13,7 +13,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   if (!user.isTrainer || user.trainerDepartments.length === 0) redirect('/dashboard');
 
   return (
-    <StandaloneShell title="Trainer Panel" backHref={user.limited ? null : '/dashboard'}>
+    <StandaloneShell title="Command" backHref={user.limited ? null : '/dashboard'}>
       <PanelGate panel="trainer">{children}</PanelGate>
     </StandaloneShell>
   );

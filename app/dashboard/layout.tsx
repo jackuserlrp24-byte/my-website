@@ -7,7 +7,8 @@ import { DEVELOPER_ROLE_IDS, MANAGEMENT_ROLE_IDS, WHITELISTED_ROLES, canStaffRol
 import { getMaintenance } from '@/lib/maintenance';
 import { getDiscordSession } from '@/lib/discord-session';
 import { getGuildMember } from '@/lib/discord-member';
-import { hasLasAccess } from '@/lib/departments';
+import { COMMAND_DEPARTMENTS, canOpenDepartment, hasLasAccess } from '@/lib/departments';
+import NavMenu, { type NavMenuProps } from '@/app/components/NavMenu';
 import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, SILVER_ROLE_ID, TRAINER_ROLE_ID, hasCommandAccess } from '@/lib/training-config';
 import { isDeptTrainerRoles } from '@/lib/training-departments';
 
@@ -33,6 +34,7 @@ const DENIED = {
   canLas: false,
   isDeveloper: false,
   limited: null as 'developer' | 'staff' | null,
+  roles: [] as string[],
   displayName: 'Operator',
   avatarUrl: DEFAULT_AVATAR,
 };
@@ -75,6 +77,7 @@ async function checkUserAccessAndFetchDetails(userId: string) {
     isManagement: hasMasterRole || hasAltManagementRole,
     isStaff: canStaffRoles(roles), // same rule as the staff pages/actions
     limited,
+    roles,
     isTrainer: hasMasterRole || hasAltManagementRole || (!!TRAINER_ROLE_ID && roles.includes(TRAINER_ROLE_ID)) || isDeptTrainerRoles(roles) || hasTierRole,
     isCommand: hasCommandAccess(roles),
     canLas: hasLasAccess(roles),
@@ -136,6 +139,53 @@ export default async function DashboardLayout({
     pendingAppeals = count ?? 0;
   }
 
+  // Header dropdowns. Each item only shows for people who can open it; an empty menu is hidden.
+  const canDept = (slug: string) => canOpenDepartment(access.roles, access.isManagement, COMMAND_DEPARTMENTS[slug]);
+  const menus: NavMenuProps[] = [
+    {
+      label: 'Central Operations Community',
+      items: access.limited
+        ? []
+        : [
+            { label: 'Dashboard', href: '/dashboard' },
+            { label: 'Training Calendar', href: '/dashboard/calendar', hint: 'Every scheduled training at a glance' },
+            { label: 'Divisions', href: '/dashboard/divisions' },
+            { label: 'Patrols', href: '/dashboard/patrols' },
+          ],
+    },
+    {
+      label: 'Senior Leadership Team',
+      badge: pendingAppeals,
+      items: [
+        ...(access.isManagement ? [{ label: 'Roster', href: '/dashboard/roster' }] : []),
+        ...(access.isStaff ? [{ label: 'Staff Panel', href: '/staff', external: true, badge: pendingAppeals }] : []),
+        ...(access.isDeveloper ? [{ label: 'Developer', href: '/developer', external: true, tone: 'developer' as const }] : []),
+      ],
+    },
+    {
+      label: 'Departments',
+      items:
+        !access.limited || access.canLas
+          ? [
+              { label: 'Metropolitan Police', href: '/services?service=met', external: true },
+              { label: 'London Fire Brigade', href: '/services?service=lfb', external: true },
+              { label: 'London Ambulance Service', href: '/services?service=las', external: true },
+              { label: 'Civ Operations', href: '/dashboard/divisions', hint: 'Civilian divisions and applications' },
+            ]
+          : [],
+    },
+    {
+      label: 'Command',
+      items: [
+        ...(access.isTrainer ? [{ label: 'Command', href: '/trainer', external: true }] : []),
+        ...(access.isCommand ? [{ label: 'Metropolitan Police Command', href: '/dashboard/command/met-police' }] : []),
+        ...(canDept('lfb') ? [{ label: 'London Fire Brigade Command', href: '/dashboard/command/lfb' }] : []),
+        ...(canDept('las') ? [{ label: 'London Ambulance Service Command', href: '/dashboard/command/las' }] : []),
+        ...(canDept('civ') ? [{ label: 'Civ Operations Command', href: '/dashboard/command/civ' }] : []),
+      ],
+    },
+  ].filter((m) => m.items.length > 0);
+
   return (
     <div className="min-h-screen w-full text-neutral-100 flex flex-col justify-between select-none antialiased relative overflow-x-hidden">
       
@@ -154,89 +204,9 @@ export default async function DashboardLayout({
         </div>
 
         <div className="flex items-center gap-4">
-          {!access.limited && (
-          <Link
-            href="/dashboard"
-            className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-          >
-            Dashboard
-          </Link>
-          )}
-
-          {!access.limited && (
-          <Link
-            href="/dashboard/trainings"
-            className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-          >
-            Trainings
-          </Link>
-          )}
-
-          {!access.limited && (
-          <Link
-            href="/dashboard/divisions"
-            className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-          >
-            Divisions
-          </Link>
-          )}
-
-          {access.isStaff && (
-            <Link
-              href="/staff"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="relative px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Staff Panel
-              {pendingAppeals > 0 && (
-                <span className="ml-2 px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-mono font-bold rounded-full">{pendingAppeals}</span>
-              )}
-            </Link>
-          )}
-
-          {access.isDeveloper && (
-            <Link
-              href="/developer"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Developer
-            </Link>
-          )}
-
-          {access.isTrainer && (
-            <Link
-              href="/trainer"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Trainer Panel &#8599;
-            </Link>
-          )}
-
-          {access.isManagement && (
-            <Link
-              href="/dashboard/roster"
-              className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Roster
-            </Link>
-          )}
-
-          {/* Services Hub: opens in a new browser tab */}
-          {(!access.limited || access.canLas) && (
-            <Link
-              href="/services"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 bg-[#5865F2]/20 hover:bg-[#5865F2]/30 border border-[#5865F2]/40 text-indigo-200 text-xs font-semibold tracking-wider uppercase transition-colors"
-            >
-              Services Hub &#8599;
-            </Link>
-          )}
+          {menus.map((m) => (
+            <NavMenu key={m.label} {...m} />
+          ))}
 
           {/* Profile Dropdown */}
           <details className="relative group ml-2">

@@ -181,7 +181,7 @@ export default function TrainerClient({
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#5865F2]" />
         <div>
           <span className="text-[10px] font-mono text-[#5865F2] tracking-widest uppercase block mb-1">TRAINER PANEL · {dept}</span>
-          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">{DEPARTMENT_LABELS[dept]} Trainer Panel</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">{DEPARTMENT_LABELS[dept]} Command</h2>
           <p className="text-xs text-neutral-400 mt-1">Post {DEPARTMENT_LABELS[dept]} trainings, set what roles they need, bar people from a training{showRoles ? ' and manage role requests' : ''}.</p>
         </div>
         <div className="flex gap-2">

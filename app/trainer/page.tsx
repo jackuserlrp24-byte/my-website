@@ -57,7 +57,7 @@ export default async function TrainerHubPage() {
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#5865F2]" />
         <div>
           <span className="text-[10px] text-[#5865F2] tracking-widest uppercase block mb-1">Trainer Hub</span>
-          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">Trainer Panels</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-neutral-100">Command</h2>
           <p className="text-xs text-neutral-400 mt-1 font-sans">
             Pick a service to post trainings, change what roles are needed to attend and manage its training rooms.
           </p>
@@ -101,7 +101,7 @@ export default async function TrainerHubPage() {
                     href={`/trainer/${d.toLowerCase()}`}
                     className="w-full py-2.5 bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    Open Trainer Panel &rarr;
+                    Open Command &rarr;
                   </Link>
                 ) : (
                   <div className="w-full py-2.5 border border-neutral-800 text-neutral-600 text-xs font-semibold uppercase tracking-wider flex items-center justify-center">
