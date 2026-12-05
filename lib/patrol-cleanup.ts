@@ -35,6 +35,23 @@ export function parsePatrolDate(text: string | null, createdAt: Date): string | 
     x = t.match(/([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?/);
     if (x && MONTHS.includes(x[1].slice(0, 3).toLowerCase())) { m = MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()) + 1; d = +x[2]; }
   }
+  // Just a day name ("Saturday", "Sat", even "Staturday"): the next one on or after the day the patrol was posted.
+  if (d === null) {
+    const wd = t.match(/\b(mon|tue|wed|thu|fri|sun)|(sat)|\bsta?t(?=urday)/i);
+    const rel = /\btomorrow\b/i.test(t) ? 1 : /\btoday\b/i.test(t) ? 0 : null;
+    if (wd || rel !== null) {
+      const ldn = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(createdAt);
+      const [cy, cm, cd] = ldn.split('-').map(Number);
+      const base = new Date(Date.UTC(cy, cm - 1, cd));
+      let add = rel ?? 0;
+      if (rel === null && wd) {
+        const target = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf((wd[1] || 'sat').toLowerCase());
+        add = (target - base.getUTCDay() + 7) % 7;
+      }
+      const r = new Date(base.getTime() + add * 86400_000);
+      return `${r.getUTCFullYear()}-${pad(r.getUTCMonth() + 1)}-${pad(r.getUTCDate())}`;
+    }
+  }
   if (d === null || m === null || m < 1 || m > 12 || d < 1 || d > 31) return null;
 
   if (y === null) {
