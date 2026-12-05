@@ -64,7 +64,7 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
       setResult({ ok: false, message: 'Write a reason before denying - the player is shown it.' });
       return;
     }
-    if (!confirm(accept ? `Accept ${a.username ?? a.discord_id}'s appeal? This unbans them and sends them a new Discord invite.` : `Deny ${a.username ?? a.discord_id}'s appeal?`)) return;
+    if (!confirm(accept ? (a.appeal_type === 'timeout' ? `Accept ${a.username ?? a.discord_id}'s appeal? This removes their timeout.` : `Accept ${a.username ?? a.discord_id}'s appeal? This unbans them and sends them a new Discord invite.`) : `Deny ${a.username ?? a.discord_id}'s appeal?`)) return;
     startTransition(async () => {
       const r = await decideAppeal(a.id, accept, note);
       setResult(r);
@@ -124,6 +124,7 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                 <button onClick={() => toggle(a)} className="w-full flex flex-wrap items-center justify-between gap-3 p-4 text-left cursor-pointer hover:bg-neutral-800/40">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className={`px-2 py-0.5 text-[10px] font-mono font-bold border uppercase ${STATUS_BADGE[a.status]}`}>{a.status}</span>
+                    {a.appeal_type === 'timeout' && <span className="px-2 py-0.5 text-[10px] font-mono font-bold border uppercase bg-purple-500/20 text-purple-300 border-purple-500/30">Timeout</span>}
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-neutral-100 truncate">
                         {a.username ?? 'Unknown'} {a.rp_name && <span className="text-neutral-400 font-normal">· {a.rp_name}</span>}
@@ -139,8 +140,8 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                 {open && (
                   <div className="border-t border-neutral-800 p-4 grid grid-cols-1 lg:grid-cols-2 gap-4 select-text">
                     <div className="space-y-3">
-                      <Block label="What they say they were banned for" text={a.ban_reason} />
-                      <Block label="Why they should be unbanned" text={a.appeal_reason} />
+                      <Block label={a.appeal_type === 'timeout' ? 'What they say they were timed out for' : 'What they say they were banned for'} text={a.ban_reason} />
+                      <Block label={a.appeal_type === 'timeout' ? 'Why the timeout should be removed' : 'Why they should be unbanned'} text={a.appeal_reason} />
                       {a.extra && <Block label="Extra / evidence" text={a.extra} />}
                       {a.channel_id && guildId && (
                         <a
@@ -194,7 +195,7 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                                 onClick={() => decide(a, true)}
                                 className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wider cursor-pointer"
                               >
-                                Accept &amp; Unban
+                                {a.appeal_type === 'timeout' ? 'Accept & Remove timeout' : 'Accept & Unban'}
                               </button>
                               <button
                                 disabled={busy}

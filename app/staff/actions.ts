@@ -11,6 +11,7 @@ import {
   searchGuildMembers,
   sendDm,
   banDmPayload,
+  timeoutDmPayload,
   sendUnbanNotice,
   unbanMember,
   type GuildMemberLite,
@@ -211,6 +212,7 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
   const toGame = action !== 'NOTE' && !isTimeout && scope !== 'discord';
   const timeoutMinutes = Math.min(Math.max(Math.round(Number(formData.get('timeoutMinutes') ?? 0)) || 0, 0), 28 * 24 * 60);
   const isTimeout = action === 'TIMEOUT' || action === 'UNTIMEOUT';
+  const timeoutLabel = timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`;
   const banHours = Math.min(Math.max(Math.round(Number(formData.get('banHours') ?? 0)) || 0, 0), 24 * 365);
 
   if (!['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN', 'TIMEOUT', 'UNTIMEOUT'].includes(action)) return fail('Pick an action.');
@@ -247,10 +249,11 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
     WARN: 'You have received a warning',
     KICK: 'You have been kicked from Central Operations',
     BAN: 'You have been banned from Central Operations',
-    TIMEOUT: 'You have been timed out',
   };
   let dmSent = false;
-  if (action === 'BAN' && member) {
+  if (action === 'TIMEOUT' && member) {
+    dmSent = await sendDm(targetId, timeoutDmPayload(reason, timeoutLabel));
+  } else if (action === 'BAN' && member) {
     // Bans (Discord or in-game only) always DM the appeal link.
     dmSent = await sendDm(targetId, banDmPayload(reason));
   } else if (dmTitle[action] && member && toDiscord) {
@@ -258,7 +261,7 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
       embeds: [
         {
           title: dmTitle[action],
-          description: `${action === 'TIMEOUT' ? `**Length:** ${timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`}\n` : ''}**Reason:** ${reason}`,
+          description: `**Reason:** ${reason}`,
           color: COLOURS[action],
           footer: { text: 'Central Operations' },
           timestamp: new Date().toISOString(),
@@ -324,7 +327,6 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
     gameQueued = true;
   }
 
-  const timeoutLabel = timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`;
   const where = scope === 'both' && action !== 'NOTE' ? 'Discord + In-game' : toGame ? 'In-game' : 'Discord';
   const lengthText = action === 'TIMEOUT' ? ` - ${timeoutLabel}` : toGame && action === 'BAN' ? (banHours > 0 ? ` - ${banHours >= 24 && banHours % 24 === 0 ? `${banHours / 24} day(s)` : `${banHours}h`}` : ' - permanent') : '';
   const loggedReason = action === 'NOTE' || (where === 'Discord' && action !== 'TIMEOUT') ? reason : `[${where}${lengthText}] ${reason}`;
@@ -349,7 +351,7 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
           { name: 'Staff', value: `${user.name} (<@${user.id}>)`, inline: true },
           { name: 'Reason', value: reason.slice(0, 1000) },
           ...(action !== 'NOTE' ? [{ name: 'Applied to', value: `${where}${lengthText}`, inline: true }] : []),
-          ...(dmTitle[action] && toDiscord ? [{ name: 'DM delivered', value: dmSent ? 'Yes' : 'No', inline: true }] : []),
+          ...((dmTitle[action] || action === 'TIMEOUT') && toDiscord ? [{ name: 'DM delivered', value: dmSent ? 'Yes' : 'No', inline: true }] : []),
           ...(unbanDm ? [{ name: 'Rejoin invite', value: `${unbanDm.inviteUrl ? 'Created' : 'Not needed / unavailable'} · DM ${unbanDm.dmSent ? 'delivered' : 'not delivered'}`, inline: true }] : []),
         ],
         timestamp: new Date().toISOString(),

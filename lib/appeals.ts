@@ -1,5 +1,5 @@
 import { supabaseAdmin, MANAGEMENT_ROLE_IDS } from '@/lib/portal';
-import { APPEAL_LOG_CHANNEL_ID, createPrivateChannel, getGuildBan, postMessage, sendDm, sendUnbanNotice, unbanMember } from '@/lib/discord';
+import { APPEAL_LOG_CHANNEL_ID, createPrivateChannel, getGuildBan, postMessage, sendDm, sendUnbanNotice, timeoutMember, unbanMember } from '@/lib/discord';
 import { queueGameAction } from '@/lib/game-actions';
 import { GOLD_ROLE_ID, STAFF_ROLE_ID } from '@/lib/training-config';
 
@@ -16,6 +16,7 @@ export interface BanAppeal {
   review_note: string | null;
   channel_id: string | null;
   message_id: string | null;
+  appeal_type?: 'ban' | 'timeout' | null; // null / missing = ban
   invite_url?: string | null; // single-use rejoin link created when the appeal is accepted
   created_at: string;
   reviewed_at: string | null;
@@ -76,6 +77,8 @@ export async function createAppealTicket(
     supabaseAdmin.from('ban_appeals').select('status').eq('discord_id', appeal.discord_id).neq('id', appeal.id),
   ]);
 
+  const isTimeout = appeal.appeal_type === 'timeout';
+  const label = isTimeout ? 'Staff action (timeout) appeal' : 'Ban appeal';
   const count = (t: string) => history.filter((h) => h.action_type === t).length;
   const lastBan = history.find((h) => h.action_type === 'BAN');
   const lastUnbanAfter = lastBan ? history.find((h) => h.action_type === 'UNBAN' && unix(h.created_at) > unix(lastBan.created_at)) : null;
@@ -84,14 +87,19 @@ export async function createAppealTicket(
 
   const shortName = (appeal.username || appeal.discord_id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'player';
   const channel = await createPrivateChannel({
-    name: `appeal-${shortName}`,
-    topic: `Ban appeal from ${appeal.username ?? appeal.discord_id} (${appeal.discord_id})`,
+    name: `${isTimeout ? 'timeout-appeal' : 'appeal'}-${shortName}`,
+    topic: `${label} from ${appeal.username ?? appeal.discord_id} (${appeal.discord_id})`,
     parentId: APPEAL_CATEGORY_ID,
     staffRoleIds: APPEAL_STAFF_ROLE_IDS,
   });
   if (!channel.ok) return { ok: false, error: channel.error };
 
-  const banLine = [
+  const lastTimeout = history.find((h) => h.action_type === 'TIMEOUT');
+  const banLine = isTimeout
+    ? lastTimeout
+      ? `**Latest timeout:** <t:${unix(lastTimeout.created_at)}:f> by ${clip(lastTimeout.moderator_name, 40) || 'Unknown'}\n> ${clip(lastTimeout.reason, 300) || 'No reason'}`
+      : '**Latest timeout:** none on record'
+    : [
     ban ? `**Discord ban:** Yes${ban.reason ? ` - ${clip(ban.reason, 200)}` : ''}` : '**Discord ban:** No active Discord ban found',
     lastBan && !lastUnbanAfter
       ? `**Portal/in-game ban:** <t:${unix(lastBan.created_at)}:f> by ${clip(lastBan.moderator_name, 40) || 'Unknown'}\n> ${clip(lastBan.reason, 300) || 'No reason'}`
@@ -100,18 +108,18 @@ export async function createAppealTicket(
 
   const embeds = [
     {
-      title: 'BAN APPEAL',
+      title: isTimeout ? 'STAFF ACTION APPEAL (TIMEOUT)' : 'BAN APPEAL',
       color: 5793266,
-      description: `<@${appeal.discord_id}> (${appeal.username ?? 'Unknown'}) has submitted a ban appeal.`,
+      description: `<@${appeal.discord_id}> (${appeal.username ?? 'Unknown'}) has submitted a ${isTimeout ? 'staff action (timeout)' : 'ban'} appeal.`,
       fields: [
         { name: 'Discord ID', value: `\`${appeal.discord_id}\``, inline: true },
         { name: 'Account created', value: `<t:${snowflakeDate(appeal.discord_id)}:D>`, inline: true },
         { name: 'RP / Portal name', value: clip(appeal.rp_name || w?.rp_name || (w ? `${w.forename ?? ''} ${w.surname ?? ''}` : '') || 'Not provided', 80), inline: true },
         ...(w?.collar_number ? [{ name: 'Collar', value: `[${w.collar_number}]`, inline: true }] : []),
         { name: 'Previous appeals', value: prev.length ? `${prev.length} (${prev.filter((p) => p.status === 'denied').length} denied)` : 'None', inline: true },
-        { name: 'Ban status', value: banLine.slice(0, 1024) },
-        { name: 'Why they say they were banned', value: clip(appeal.ban_reason, 1000) || 'Not provided' },
-        { name: 'Why they should be unbanned', value: clip(appeal.appeal_reason, 1000) },
+        { name: isTimeout ? 'Timeout status' : 'Ban status', value: banLine.slice(0, 1024) },
+        { name: isTimeout ? 'Why they say they were timed out' : 'Why they say they were banned', value: clip(appeal.ban_reason, 1000) || 'Not provided' },
+        { name: isTimeout ? 'Why the timeout should be removed' : 'Why they should be unbanned', value: clip(appeal.appeal_reason, 1000) },
         ...(appeal.extra ? [{ name: 'Extra / evidence', value: clip(appeal.extra, 1000) }] : []),
       ],
       timestamp: appeal.created_at,
@@ -124,13 +132,13 @@ export async function createAppealTicket(
   ];
 
   const messageId = await postMessage(channel.id, {
-    content: 'A new ban appeal needs a decision.',
+    content: `A new ${isTimeout ? 'staff action appeal' : 'ban appeal'} needs a decision.`,
     embeds,
     components: [
       {
         type: 1,
         components: [
-          { type: 2, style: 3, label: 'Accept & Unban', custom_id: `appeal_accept:${appeal.id}` },
+          { type: 2, style: 3, label: isTimeout ? 'Accept & Remove timeout' : 'Accept & Unban', custom_id: `appeal_accept:${appeal.id}` },
           { type: 2, style: 4, label: 'Deny', custom_id: `appeal_deny:${appeal.id}` },
         ],
       },
@@ -155,8 +163,12 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
 
   const cleanNote = clip(note, 800);
   const notes: string[] = [];
+  const isTimeout = appeal.appeal_type === 'timeout';
 
-  if (accept) {
+  if (accept && isTimeout) {
+    const t = await timeoutMember(appeal.discord_id, 0, `Timeout appeal accepted by ${reviewer}`);
+    notes.push(t.ok ? 'Timeout removed.' : `Could not remove the timeout (${t.status || 'no response'}) - check the bot has Moderate Members, or they may have left the server.`);
+  } else if (accept) {
     // 1) Discord ban (404 just means they were not banned on Discord)
     const d = await unbanMember(appeal.discord_id, `Ban appeal accepted by ${reviewer}`);
     if (d.ok) notes.push('Unbanned on Discord.');
@@ -188,15 +200,28 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
   await supabaseAdmin.from('moderation_logs').insert({
     discord_id: appeal.discord_id,
     username: appeal.username ?? 'Unknown',
-    action_type: accept ? 'UNBAN' : 'NOTE',
-    reason: accept ? `Ban appeal accepted${cleanNote ? `: ${cleanNote}` : ''}` : `Ban appeal denied${cleanNote ? `: ${cleanNote}` : ''}`,
+    action_type: accept ? (isTimeout ? 'UNTIMEOUT' : 'UNBAN') : 'NOTE',
+    reason: `${isTimeout ? 'Timeout' : 'Ban'} appeal ${accept ? 'accepted' : 'denied'}${cleanNote ? `: ${cleanNote}` : ''}`,
     moderator_name: reviewer,
   });
 
   // Tell the player (DMs may be closed, especially if they are banned from the server - the appeal page shows the result + invite too)
   let dmSent = false;
   let inviteUrl: string | null = null;
-  if (accept) {
+  if (accept && isTimeout) {
+    dmSent = await sendDm(appeal.discord_id, {
+      embeds: [
+        {
+          title: 'Your timeout appeal was accepted',
+          description: 'Your timeout has been removed.',
+          color: 5763719,
+          fields: cleanNote ? [{ name: 'Staff note', value: cleanNote }] : [],
+          footer: { text: 'Central Operations' },
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    });
+  } else if (accept) {
     // Accepted: DM with a brand-new single-use invite so they can rejoin.
     const res = await sendUnbanNotice(appeal.discord_id, {
       title: 'Your ban appeal was accepted',
@@ -217,8 +242,8 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
     dmSent = await sendDm(appeal.discord_id, {
       embeds: [
         {
-          title: 'Your ban appeal was denied',
-          description: 'Staff have reviewed your appeal and decided to keep the ban in place.',
+          title: `Your ${isTimeout ? 'timeout' : 'ban'} appeal was denied`,
+          description: `Staff have reviewed your appeal and decided to keep the ${isTimeout ? 'timeout' : 'ban'} in place.`,
           color: 15548997,
           fields: cleanNote ? [{ name: 'Staff note', value: cleanNote }] : [],
           footer: { text: 'Central Operations' },
@@ -232,12 +257,12 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
   await postMessage(APPEAL_LOG_CHANNEL_ID, {
     embeds: [
       {
-        title: `BAN APPEAL ${accept ? 'ACCEPTED' : 'DENIED'}`,
+        title: `${isTimeout ? 'TIMEOUT' : 'BAN'} APPEAL ${accept ? 'ACCEPTED' : 'DENIED'}`,
         color: ACTION_COLOURS[accept ? 'UNBAN' : 'BAN'],
         fields: [
           { name: 'Player', value: `<@${appeal.discord_id}> (${appeal.username ?? 'Unknown'})`, inline: true },
           { name: 'Decided by', value: reviewer, inline: true },
-          ...(accept ? [{ name: 'Rejoin invite', value: inviteUrl ? 'Created and sent' : 'Not needed / unavailable', inline: true }] : []),
+          ...(accept && !isTimeout ? [{ name: 'Rejoin invite', value: inviteUrl ? 'Created and sent' : 'Not needed / unavailable', inline: true }] : []),
           ...(cleanNote ? [{ name: 'Note', value: cleanNote }] : []),
         ],
         timestamp: new Date().toISOString(),
@@ -254,12 +279,12 @@ export async function logNewAppeal(appeal: BanAppeal) {
   await postMessage(APPEAL_LOG_CHANNEL_ID, {
     embeds: [
       {
-        title: 'NEW BAN APPEAL',
+        title: appeal.appeal_type === 'timeout' ? 'NEW TIMEOUT APPEAL' : 'NEW BAN APPEAL',
         color: 5793266,
         fields: [
           { name: 'Player', value: `<@${appeal.discord_id}> (${appeal.username ?? 'Unknown'})`, inline: true },
           { name: 'Ticket', value: appeal.channel_id ? `<#${appeal.channel_id}>` : 'Opening...', inline: true },
-          { name: 'Why they should be unbanned', value: clip(appeal.appeal_reason, 900) },
+          { name: appeal.appeal_type === 'timeout' ? 'Why the timeout should be removed' : 'Why they should be unbanned', value: clip(appeal.appeal_reason, 900) },
         ],
         timestamp: new Date().toISOString(),
       },

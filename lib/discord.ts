@@ -385,6 +385,23 @@ export function banDmPayload(reason: string) {
   };
 }
 
+/** The timeout DM: reason + length + a clickable staff action appeal link (text link and a button). */
+export function timeoutDmPayload(reason: string, lengthText: string) {
+  const url = `${PORTAL_URL}/appeal?type=timeout`;
+  return {
+    embeds: [
+      {
+        title: 'You have been timed out in Central Operations',
+        description: `**Length:** ${lengthText}\n**Reason:** ${reason}\n\nIf you think this was a mistake or unfair, you can appeal it:\n[Central Operations Staff Action Appeal](${url})`,
+        color: 10181046,
+        footer: { text: 'Central Operations' },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Staff Action Appeal', url }] }],
+  };
+}
+
 /** Like deleteMessage, but tells you whether the message is gone (a 404 counts as gone). */
 export async function deleteMessageChecked(channelId: string, messageId: string): Promise<boolean> {
   if (!process.env.DISCORD_BOT_TOKEN) return false;

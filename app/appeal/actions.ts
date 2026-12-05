@@ -15,21 +15,23 @@ export async function submitAppeal(formData: FormData): Promise<ActionResult> {
   const session = parseSessionCookie((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return fail('Your login has expired. Please log in with Discord again.');
 
+  const kind: 'ban' | 'timeout' = String(formData.get('kind') ?? '') === 'timeout' ? 'timeout' : 'ban';
   const rpName = field(formData, 'rpName', 80);
   const banReason = field(formData, 'banReason', 1000);
   const appealReason = field(formData, 'appealReason', 1500);
   const extra = field(formData, 'extra', 1000);
 
-  if (banReason.length < 5) return fail('Tell us what you think you were banned for.');
-  if (appealReason.length < 30) return fail('Explain why you should be unbanned (at least 30 characters).');
+  if (banReason.length < 5) return fail(kind === 'timeout' ? 'Tell us what you think you were timed out for.' : 'Tell us what you think you were banned for.');
+  if (appealReason.length < 30) return fail(`Explain why ${kind === 'timeout' ? 'your timeout should be removed' : 'you should be unbanned'} (at least 30 characters).`);
 
-  const { data: latest } = await supabaseAdmin
+  // Ban and timeout appeals are tracked separately (appeal_type is missing on older databases = ban).
+  const { data: recent } = await supabaseAdmin
     .from('ban_appeals')
-    .select('status, reviewed_at')
+    .select('*')
     .eq('discord_id', session.id)
     .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(20);
+  const latest = (recent ?? []).find((r) => ((r as { appeal_type?: string }).appeal_type ?? 'ban') === kind) as { status: string; reviewed_at: string | null } | undefined;
 
   if (latest?.status === 'pending') return fail('You already have an appeal waiting for review.');
   if (latest?.status === 'denied' && latest.reviewed_at) {
@@ -56,7 +58,18 @@ export async function submitAppeal(formData: FormData): Promise<ActionResult> {
     return fail('Could not save your appeal. Please try again later.');
   }
 
-  const ticket = await createAppealTicket(row as BanAppeal);
+  let appeal = row as BanAppeal;
+  if (kind === 'timeout') {
+    // Stored separately so a missing column (older database) can never block the appeal itself.
+    const { error: typeErr } = await supabaseAdmin.from('ban_appeals').update({ appeal_type: 'timeout' }).eq('id', row.id);
+    if (typeErr) {
+      await supabaseAdmin.from('ban_appeals').delete().eq('id', row.id);
+      console.error('appeal_type column missing (run: alter table ban_appeals add column appeal_type text default \'ban\'):', typeErr.message);
+      return fail('Timeout appeals are not set up yet. Please contact staff.');
+    }
+    appeal = { ...appeal, appeal_type: 'timeout' };
+  }
+  const ticket = await createAppealTicket(appeal);
   if (!ticket.ok) {
     // Do not leave a pending appeal that no staff member can see.
     await supabaseAdmin.from('ban_appeals').delete().eq('id', row.id);
@@ -65,6 +78,6 @@ export async function submitAppeal(formData: FormData): Promise<ActionResult> {
   }
 
   await supabaseAdmin.from('ban_appeals').update({ channel_id: ticket.channelId, message_id: ticket.messageId }).eq('id', row.id);
-  await logNewAppeal({ ...(row as BanAppeal), channel_id: ticket.channelId, message_id: ticket.messageId });
+  await logNewAppeal({ ...appeal, channel_id: ticket.channelId, message_id: ticket.messageId });
   return { ok: true, message: 'Your appeal has been sent to staff. You will be told the result here and by Discord DM if possible.' };
 }

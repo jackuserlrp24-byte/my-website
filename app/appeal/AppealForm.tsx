@@ -10,11 +10,13 @@ const inputClass =
 const labelClass = 'block text-[11px] font-semibold uppercase text-neutral-400 mb-1.5 font-mono';
 
 interface Props {
+  kind: 'ban' | 'timeout';
   userName: string;
   status: { status: string; note: string | null; by: string | null; invite?: string | null; reviewedAt: string | null; createdAt: string } | null;
 }
 
-export default function AppealForm({ userName, status }: Props) {
+export default function AppealForm({ kind, userName, status }: Props) {
+  const isTimeout = kind === 'timeout';
   const [busy, startTransition] = useTransition();
   const [result, setResult] = useState<ActionResult | null>(null);
   const [done, setDone] = useState(false);
@@ -24,6 +26,7 @@ export default function AppealForm({ userName, status }: Props) {
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    fd.set('kind', kind);
     startTransition(async () => {
       const r = await submitAppeal(fd);
       setResult(r);
@@ -38,7 +41,7 @@ export default function AppealForm({ userName, status }: Props) {
           <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-400">Appealing as</p>
           <p className="text-xs font-semibold text-neutral-200 tracking-wider">{userName}</p>
         </div>
-        <a href="/api/auth/discord?next=/appeal" className="text-[11px] font-mono uppercase text-[#5865F2] hover:text-indigo-400 underline underline-offset-4">
+        <a href={`/api/auth/discord?next=/appeal${isTimeout ? '%3Ftype%3Dtimeout' : ''}`} className="text-[11px] font-mono uppercase text-[#5865F2] hover:text-indigo-400 underline underline-offset-4">
           Switch
         </a>
       </div>
@@ -58,7 +61,7 @@ export default function AppealForm({ userName, status }: Props) {
           )}
           {status.status === 'accepted' && (
             <div className="mt-2 font-sans space-y-2">
-              <p>Your ban has been lifted. Rejoin the Discord server if you were removed, then log in to the portal.</p>
+              <p>{isTimeout ? 'Your timeout has been removed.' : 'Your ban has been lifted. Rejoin the Discord server if you were removed, then log in to the portal.'}</p>
               {status.invite && (
                 <a
                   href={status.invite}
@@ -87,11 +90,11 @@ export default function AppealForm({ userName, status }: Props) {
             <input name="rpName" maxLength={80} placeholder="e.g. J.Costin" className={inputClass} />
           </div>
           <div>
-            <label className={labelClass}>What were you banned for?</label>
+            <label className={labelClass}>{isTimeout ? 'What were you timed out for?' : 'What were you banned for?'}</label>
             <textarea name="banReason" required rows={2} maxLength={1000} placeholder="In your own words" className={`${inputClass} resize-none`} />
           </div>
           <div>
-            <label className={labelClass}>Why should you be unbanned?</label>
+            <label className={labelClass}>{isTimeout ? 'Why should your timeout be removed?' : 'Why should you be unbanned?'}</label>
             <textarea
               name="appealReason"
               required

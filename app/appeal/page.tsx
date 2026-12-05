@@ -5,21 +5,21 @@ import { parseSessionCookie, SESSION_COOKIE } from '@/lib/discord-auth';
 import AppealForm from './AppealForm';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Ban Appeal - Central Operations' };
+export const metadata = { title: 'Appeal - Central Operations' };
 
-export default async function AppealPage() {
+export default async function AppealPage({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
+  const kind: 'ban' | 'timeout' = (await searchParams).type === 'timeout' ? 'timeout' : 'ban';
   const session = parseSessionCookie((await cookies()).get(SESSION_COOKIE)?.value);
 
   let latest: { status: string; review_note: string | null; created_at: string; reviewed_at: string | null; reviewed_by: string | null; invite_url?: string | null } | null = null;
   if (session) {
     const { data } = await supabaseAdmin
       .from('ban_appeals')
-      .select('*') // * so the page still works before the invite_url column exists
+      .select('*') // * so the page still works before the invite_url / appeal_type columns exist
       .eq('discord_id', session.id)
       .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    latest = data;
+      .limit(20);
+    latest = (data ?? []).find((r) => ((r as { appeal_type?: string }).appeal_type ?? 'ban') === kind) ?? null;
   }
 
   return (
@@ -32,17 +32,17 @@ export default async function AppealPage() {
           </div>
           <div>
             <h2 className="text-[11px] font-mono tracking-widest uppercase text-neutral-400">Central Operations</h2>
-            <h1 className="text-xl font-bold tracking-wider uppercase">Ban Appeal</h1>
+            <h1 className="text-xl font-bold tracking-wider uppercase">{kind === 'timeout' ? 'Staff Action Appeal' : 'Ban Appeal'}</h1>
           </div>
         </div>
 
         {!session ? (
           <div className="space-y-4 text-center py-4">
             <p className="text-xs text-neutral-400 font-mono uppercase tracking-wider leading-relaxed">
-              Log in with the Discord account that was banned. Your appeal is sent privately to staff.
+              Log in with the Discord account that {kind === 'timeout' ? 'was timed out' : 'was banned'}. Your appeal is sent privately to staff.
             </p>
             <a
-              href="/api/auth/discord?next=/appeal"
+              href={`/api/auth/discord?next=/appeal${kind === 'timeout' ? '%3Ftype%3Dtimeout' : ''}`}
               className="inline-block w-full py-3 bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold uppercase tracking-wider transition-colors"
             >
               Login with Discord
@@ -50,6 +50,7 @@ export default async function AppealPage() {
           </div>
         ) : (
           <AppealForm
+            kind={kind}
             userName={session.global_name || session.username}
             status={latest ? { status: latest.status, note: latest.review_note, by: latest.reviewed_by, invite: latest.invite_url ?? null, reviewedAt: latest.reviewed_at, createdAt: latest.created_at } : null}
           />
