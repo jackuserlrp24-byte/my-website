@@ -1,5 +1,6 @@
-import { supabaseAdmin } from '@/lib/portal';
-import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, SILVER_ROLE_ID } from '@/lib/training-config';
+import { MANAGEMENT_ROLE_IDS, supabaseAdmin } from '@/lib/portal';
+import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID } from '@/lib/training-config';
+import { CIV_COMMAND_ROLE_ID, LFB_COMMAND_ROLE_ID } from '@/lib/departments';
 import { LAS_RANKS } from '@/lib/las-ranks';
 
 const API = 'https://discord.com/api/v10';
@@ -57,6 +58,22 @@ const LAS_CATEGORIES: { key: string; label: string; id: string }[] = [
   { key: 'las-hems', label: 'HEMS Command Team', id: '1545761524407336980' },
 ];
 
+const envList = (v: string | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+// Senior Leadership Team categories (a person is listed under every category they hold).
+const SLT_CATEGORIES: { key: string; label: string; ids: string[] }[] = [
+  { key: 'slt-ownership', label: 'Ownership', ids: OWNERSHIP_ROLE_IDS },
+  { key: 'slt-management', label: 'Management', ids: MANAGEMENT_ROLE_IDS.filter((r) => !OWNERSHIP_ROLE_IDS.includes(r)) },
+];
+
+// London Fire Brigade, with Civ Operations as a category under it.
+//   LFB / Civ have no "member" role in the code yet: set DISCORD_LFB_MEMBER_ROLE_ID / DISCORD_CIV_MEMBER_ROLE_ID in Vercel
+//   (comma-separate several IDs). Their command roles are included automatically.
+const LFB_CATEGORIES: { key: string; label: string; ids: string[] }[] = [
+  { key: 'lfb-main', label: 'London Fire Brigade', ids: [...envList(process.env.DISCORD_LFB_MEMBER_ROLE_ID), LFB_COMMAND_ROLE_ID] },
+  { key: 'lfb-civ', label: 'Civ Operations', ids: [...envList(process.env.DISCORD_CIV_MEMBER_ROLE_ID), CIV_COMMAND_ROLE_ID] },
+];
+
 interface RawMember {
   nick?: string | null;
   roles?: string[];
@@ -107,6 +124,7 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
   } catch {}
 
   const groups: RosterGroup[] = [
+    { key: 'gold', label: 'Gold Command', members: [] },
     { key: 'ranks', label: 'Command Ranks', members: [] },
     ...DIVISIONS.map((d) => ({ key: d.key, label: d.label, members: [] as RosterMember[] })),
   ];
@@ -133,9 +151,11 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
       roleNames: rank === 99 ? [] : [RANKS[rank].label],
     };
     sortKey.set(m.user.id, rank);
-    // Under their division(s); only people with a rank but no division go under "Command Ranks".
-    if (divs.length === 0) groups[0].members.push(entry);
-    else for (const d of divs) groups[1 + DIVISIONS.indexOf(d)].members.push(entry);
+    // Otherwise under their division(s); people with a rank but no division go under "Command Ranks".
+    // Gold Command holders go in the Gold Command category only (wherever else they might also sit).
+    if (roles.includes(GOLD_ROLE_ID)) groups[0].members.push(entry);
+    else if (divs.length === 0) groups[1].members.push(entry);
+    else for (const d of divs) groups[2 + DIVISIONS.indexOf(d)].members.push(entry);
   }
   // Most senior rank first, then by name.
   for (const g of groups) g.members.sort((a, b) => (sortKey.get(a.id) ?? 99) - (sortKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
@@ -146,7 +166,10 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
   for (const m of members) {
     if (!m.user || m.user.bot) continue;
     const roles = m.roles ?? [];
-    const cats = LAS_CATEGORIES.filter((c) => c.id && roles.includes(c.id));
+    // LAS Gold Command holders are listed under Gold Command only, not in the other LAS categories.
+    const cats = roles.includes(LAS_GOLD_ROLE_ID)
+      ? LAS_CATEGORIES.filter((c) => c.key === 'las-gold')
+      : LAS_CATEGORIES.filter((c) => c.id && roles.includes(c.id));
     if (cats.length === 0) continue;
     const best = LAS_RANKS.filter((r) => roles.includes(r.id)).sort((a, b) => a.level - b.level)[0]; // level 0 = most senior
     const w = rp.get(m.user.id);
@@ -163,10 +186,37 @@ export async function getRoster(): Promise<{ sections: RosterSection[]; total: n
   }
   for (const g of lasGroups) g.members.sort((a, b) => (lasKey.get(a.id) ?? 99) - (lasKey.get(b.id) ?? 99) || a.name.localeCompare(b.name));
 
+  // ---- Senior Leadership Team + London Fire Brigade (simple role-based categories) ----
+  const byRoles = (defs: { key: string; label: string; ids: string[] }[]): RosterGroup[] => {
+    const out: RosterGroup[] = defs.map((d) => ({ key: d.key, label: d.label, members: [] }));
+    for (const m of members) {
+      if (!m.user || m.user.bot) continue;
+      const roles = m.roles ?? [];
+      const w = rp.get(m.user.id);
+      const entry: RosterMember = {
+        id: m.user.id,
+        name: m.nick || m.user.global_name || m.user.username,
+        avatarUrl: m.user.avatar ? `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png',
+        rpName: w?.rp_name ?? null,
+        collar: w?.collar_number ?? null,
+        roleNames: [],
+      };
+      defs.forEach((d, i) => {
+        if (d.ids.filter(Boolean).some((id) => roles.includes(id))) out[i].members.push(entry);
+      });
+    }
+    for (const g of out) g.members.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  };
+  const sltGroups = byRoles(SLT_CATEGORIES);
+  const lfbGroups = byRoles(LFB_CATEGORIES);
+
   const unique = (gs: RosterGroup[]) => new Set(gs.flatMap((g) => g.members.map((m) => m.id))).size;
   const sections: RosterSection[] = [
-    { key: 'slt', label: 'Senior Leadership Team', groups, count: unique(groups) },
+    { key: 'slt', label: 'Senior Leadership Team', groups: sltGroups, count: unique(sltGroups) },
+    { key: 'met', label: 'Metropolitan Police', groups, count: unique(groups) },
     { key: 'las', label: 'London Ambulance Service', groups: lasGroups, count: unique(lasGroups) },
+    { key: 'lfb', label: 'London Fire Brigade', groups: lfbGroups, count: unique(lfbGroups) },
   ];
   return { sections, total: members.filter((m) => !m.user?.bot).length, error: null };
 }
