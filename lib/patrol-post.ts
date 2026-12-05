@@ -1,12 +1,15 @@
 import { revalidatePath } from 'next/cache';
 import { supabaseAdmin } from '@/lib/portal';
+import { deleteMessageChecked } from '@/lib/discord';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
 
 /** Creates a patrol: posts the Discord embed (with Book On / Not Attending buttons) and saves it to the portal. */
 export async function postPatrol(formData: FormData): Promise<{ ok: boolean; message: string }> {
-  const title = formData.get('title') as string;
+  const isTest = formData.get('test') === 'on'; // test patrol: no @everyone ping, nobody is notified
+  const rawTitle = formData.get('title') as string;
+  const title = isTest && rawTitle && !/^\[test\]/i.test(rawTitle) ? `[TEST] ${rawTitle}` : rawTitle;
   const date = formData.get('date') as string;
   const startTime = formData.get('startTime') as string;
   const endTime = formData.get('endTime') as string;
@@ -77,7 +80,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        content: '@everyone',
+        ...(isTest ? { allowed_mentions: { parse: [] } } : { content: '@everyone' }),
         embeds: [embed],
         components
       })
@@ -111,6 +114,34 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   revalidatePath('/dashboard/patrols');
   return {
     ok: true,
-    message: discordMessageId ? `${patrolId} posted to Discord and the portal.` : `${patrolId} saved, but it could not be posted to Discord.`,
+    message: discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.` : `${patrolId} saved, but it could not be posted to Discord.`,
   };
+}
+
+
+/** Deletes a patrol from the portal AND removes the message it posted in the Discord patrol channel. */
+export async function removePatrol(id: string): Promise<{ ok: boolean; message: string }> {
+  const { data: row, error: findErr } = await supabaseAdmin.from('patrols').select('id, discord_message_id').eq('id', id).maybeSingle();
+  if (findErr) return { ok: false, message: 'Could not look that patrol up. Try again.' };
+  if (!row) return { ok: false, message: 'That patrol no longer exists.' };
+
+  let discordGone = true;
+  if (row.discord_message_id) discordGone = await deleteMessageChecked(TARGET_CHANNEL_ID, row.discord_message_id);
+
+  const { error } = await supabaseAdmin.from('patrols').delete().eq('id', id);
+  if (error) return { ok: false, message: 'Could not delete the patrol. Try again.' };
+
+  revalidatePath('/staff');
+  revalidatePath('/staff/patrols');
+  revalidatePath('/dashboard/patrols');
+  return {
+    ok: true,
+    message: discordGone ? `${id} deleted from the portal and Discord.` : `${id} deleted from the portal, but the Discord message could not be removed - delete it by hand.`,
+  };
+}
+
+/** The most recent patrols (any age) for the staff delete list. */
+export async function recentPatrols(): Promise<{ id: string; title: string; date: string; created_at: string | null }[]> {
+  const { data } = await supabaseAdmin.from('patrols').select('id, title, date, created_at').order('created_at', { ascending: false }).limit(30);
+  return (data ?? []) as { id: string; title: string; date: string; created_at: string | null }[];
 }
