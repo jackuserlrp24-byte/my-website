@@ -10,9 +10,11 @@ const BADGE: Record<ModerationAction, string> = {
   KICK: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
   BAN: 'bg-red-500/20 text-red-300 border-red-500/30',
   UNBAN: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+  TIMEOUT: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
+  UNTIMEOUT: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
 };
 
-const FILTERS: ('ALL' | ModerationAction)[] = ['ALL', 'NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN'];
+const FILTERS: ('ALL' | ModerationAction)[] = ['ALL', 'NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN', 'TIMEOUT', 'UNTIMEOUT'];
 
 export default function LogsClient({ logs }: { logs: ModerationLog[] }) {
   const [filter, setFilter] = useState<'ALL' | ModerationAction>('ALL');

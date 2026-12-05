@@ -6,6 +6,7 @@ import {
   banMember,
   getGuildMember,
   kickMember,
+  timeoutMember,
   postMessage,
   searchGuildMembers,
   sendDm,
@@ -29,6 +30,8 @@ const COLOURS: Record<ModerationAction, number> = {
   KICK: 15105570,
   BAN: 15548997,
   UNBAN: 5763719,
+  TIMEOUT: 10181046,
+  UNTIMEOUT: 1752220,
 };
 
 export async function searchMembers(query: string): Promise<GuildMemberLite[]> {
@@ -204,19 +207,22 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
   // Where the action is applied: Discord, the FiveM server, or both. Notes are portal-only.
   const rawScope = String(formData.get('scope') ?? 'discord');
   const scope: 'discord' | 'game' | 'both' = rawScope === 'game' || rawScope === 'both' ? rawScope : 'discord';
-  const toDiscord = action === 'NOTE' || scope !== 'game';
-  const toGame = action !== 'NOTE' && scope !== 'discord';
+  const toDiscord = action === 'NOTE' || isTimeout || scope !== 'game';
+  const toGame = action !== 'NOTE' && !isTimeout && scope !== 'discord';
+  const timeoutMinutes = Math.min(Math.max(Math.round(Number(formData.get('timeoutMinutes') ?? 0)) || 0, 0), 28 * 24 * 60);
+  const isTimeout = action === 'TIMEOUT' || action === 'UNTIMEOUT';
   const banHours = Math.min(Math.max(Math.round(Number(formData.get('banHours') ?? 0)) || 0, 0), 24 * 365);
 
-  if (!['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN'].includes(action)) return fail('Pick an action.');
+  if (!['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN', 'TIMEOUT', 'UNTIMEOUT'].includes(action)) return fail('Pick an action.');
   if (!/^\d{17,20}$/.test(targetId)) return fail('Select a member (or enter a valid Discord ID).');
   if (reason.length < (action === 'NOTE' ? 1 : 5)) return fail('Add a reason (at least 5 characters).');
   if (action !== 'NOTE' && action !== 'WARN' && !user.canModerate) {
-    return fail('Only Gold Command and management can kick, ban or unban.');
+    return fail('Only Gold Command and management can kick, ban, unban or time out.');
   }
   // Testing yourself: a WARN, or a KICK that only applies in the FiveM server, is allowed.
   // Anything that could remove you from Discord / ban you stays blocked.
   const isSelf = targetId === user.id;
+  if (isSelf && isTimeout) return fail('You cannot time yourself out.');
   if (isSelf && !(action === 'WARN' || (action === 'KICK' && scope === 'game'))) {
     return fail('On yourself you can only WARN, or KICK with "Apply to" set to FiveM server only.');
   }
@@ -226,20 +232,22 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
 
   // Gold Command is protected from kicks / bans. Management and Ownership CAN be kicked / banned
   // (only by someone who can moderate, and never yourself).
-  if ((action === 'KICK' || action === 'BAN') && member && !isSelf) {
+  if ((action === 'KICK' || action === 'BAN' || action === 'TIMEOUT') && member && !isSelf) {
     const isGold = !!GOLD_ROLE_ID && member.roles.includes(GOLD_ROLE_ID);
     const isMgmt = member.roles.some((r) => MANAGEMENT_ROLE_IDS.includes(r));
     if (isGold && !isMgmt) {
-      return fail('You cannot kick or ban Gold Command members.');
+      return fail('You cannot kick, ban or time out Gold Command members.');
     }
   }
-  if (action === 'KICK' && toDiscord && !member) return fail('That user is not in the Discord server.');
+  if ((action === 'KICK' || isTimeout) && toDiscord && !member) return fail('That user is not in the Discord server.');
+  if (action === 'TIMEOUT' && timeoutMinutes < 1) return fail('Pick a timeout length.');
 
   // DM first - once they are kicked or banned the bot can no longer reach them.
   const dmTitle: Partial<Record<ModerationAction, string>> = {
     WARN: 'You have received a warning',
     KICK: 'You have been kicked from Central Operations',
     BAN: 'You have been banned from Central Operations',
+    TIMEOUT: 'You have been timed out',
   };
   let dmSent = false;
   if (action === 'BAN' && member) {
@@ -250,7 +258,7 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
       embeds: [
         {
           title: dmTitle[action],
-          description: `**Reason:** ${reason}`,
+          description: `${action === 'TIMEOUT' ? `**Length:** ${timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`}\n` : ''}**Reason:** ${reason}`,
           color: COLOURS[action],
           footer: { text: 'Central Operations' },
           timestamp: new Date().toISOString(),
@@ -270,6 +278,17 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
           : res.status === 404 && action === 'UNBAN'
           ? 'That user is not banned.'
           : `Discord action failed (${res.status || 'no response'}).`
+      );
+    }
+  }
+
+  if (isTimeout) {
+    const res = await timeoutMember(targetId, action === 'TIMEOUT' ? timeoutMinutes : 0, `${action} by ${user.name} via portal: ${reason}`);
+    if (!res.ok) {
+      return fail(
+        res.status === 403
+          ? 'Discord refused. The bot needs Moderate Members, and its role must be above that member (admins cannot be timed out).'
+          : `Discord timeout failed (${res.status || 'no response'}).`
       );
     }
   }
@@ -305,9 +324,10 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
     gameQueued = true;
   }
 
+  const timeoutLabel = timeoutMinutes >= 1440 && timeoutMinutes % 1440 === 0 ? `${timeoutMinutes / 1440} day(s)` : timeoutMinutes >= 60 && timeoutMinutes % 60 === 0 ? `${timeoutMinutes / 60}h` : `${timeoutMinutes}m`;
   const where = scope === 'both' && action !== 'NOTE' ? 'Discord + In-game' : toGame ? 'In-game' : 'Discord';
-  const lengthText = toGame && action === 'BAN' ? (banHours > 0 ? ` - ${banHours >= 24 && banHours % 24 === 0 ? `${banHours / 24} day(s)` : `${banHours}h`}` : ' - permanent') : '';
-  const loggedReason = action === 'NOTE' || where === 'Discord' ? reason : `[${where}${lengthText}] ${reason}`;
+  const lengthText = action === 'TIMEOUT' ? ` - ${timeoutLabel}` : toGame && action === 'BAN' ? (banHours > 0 ? ` - ${banHours >= 24 && banHours % 24 === 0 ? `${banHours / 24} day(s)` : `${banHours}h`}` : ' - permanent') : '';
+  const loggedReason = action === 'NOTE' || (where === 'Discord' && action !== 'TIMEOUT') ? reason : `[${where}${lengthText}] ${reason}`;
 
   // Log it in the same table the Management > Moderation Logs tab uses.
   const { error } = await supabaseAdmin.from('moderation_logs').insert({
@@ -340,7 +360,7 @@ export async function takeAction(formData: FormData): Promise<ActionResult> {
 
   revalidatePath('/staff');
   revalidatePath('/staff/management');
-  const done = { NOTE: 'Note added', WARN: 'Warning issued', KICK: 'Member kicked', BAN: 'Member banned', UNBAN: 'Member unbanned' }[action];
+  const done = { NOTE: 'Note added', WARN: 'Warning issued', KICK: 'Member kicked', BAN: 'Member banned', UNBAN: 'Member unbanned', TIMEOUT: 'Member timed out', UNTIMEOUT: 'Timeout removed' }[action];
   return {
     ok: true,
     message: `${done} and logged.${gameQueued ? ' Sent to the game server - it applies within a few seconds (see "In-game actions").' : ''}${unbanDm ? (unbanDm.inviteUrl ? ` New rejoin invite ${unbanDm.dmSent ? 'sent by DM' : 'created, but the DM could not be delivered - give them this link: ' + unbanDm.inviteUrl}.` : ' No new invite sent (already in server or bot lacks Create Invite).') : ''}${error ? ' (Warning: could not save to moderation_logs - check the table columns.)' : ''}`,

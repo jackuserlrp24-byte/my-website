@@ -134,6 +134,11 @@ export const kickMember = (userId: string, reason: string) => modCall('DELETE', 
 export const banMember = (userId: string, reason: string) =>
   modCall('PUT', `/bans/${userId}`, reason, { delete_message_seconds: 0 });
 export const unbanMember = (userId: string, reason: string) => modCall('DELETE', `/bans/${userId}`, reason);
+/** Discord timeout. minutes = 0 clears it. Discord caps timeouts at 28 days. */
+export const timeoutMember = (userId: string, minutes: number, reason: string) =>
+  modCall('PATCH', `/members/${userId}`, reason, {
+    communication_disabled_until: minutes > 0 ? new Date(Date.now() + Math.min(minutes, 28 * 24 * 60) * 60_000).toISOString() : null,
+  });
 
 /** Reads a member's raw server nickname (null = none). Returns undefined if they are not in the server. */
 export async function getMemberNick(userId: string): Promise<string | null | undefined> {

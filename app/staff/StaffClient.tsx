@@ -16,6 +16,8 @@ const BADGE: Record<ModerationAction, string> = {
   KICK: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
   BAN: 'bg-red-500/20 text-red-300 border-red-500/30',
   UNBAN: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+  TIMEOUT: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
+  UNTIMEOUT: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
 };
 
 const Badge = ({ type }: { type: ModerationAction }) => (
@@ -35,6 +37,16 @@ const BAN_LENGTHS = [
   { hours: 720, label: '30 days' },
   { hours: 0, label: 'Permanent' },
 ];
+const TIMEOUT_LENGTHS = [
+  { minutes: 5, label: '5 minutes' },
+  { minutes: 10, label: '10 minutes' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 360, label: '6 hours' },
+  { minutes: 1440, label: '1 day' },
+  { minutes: 4320, label: '3 days' },
+  { minutes: 10080, label: '7 days' },
+  { minutes: 40320, label: '28 days (max)' },
+];
 // In-game names look like "[123] John Smith" (collar number + RP name). Split them so we can look the person up.
 function splitGameName(name: string): { collar: string | null; rp: string } {
   const m = name.match(/^\s*\[([^\]]+)\]\s*(.*)$/);
@@ -53,6 +65,8 @@ const FILTERS: { key: HistFilter; label: string }[] = [
   { key: 'KICK', label: 'Kicks' },
   { key: 'BAN', label: 'Bans' },
   { key: 'UNBAN', label: 'Unbans' },
+  { key: 'TIMEOUT', label: 'Timeouts' },
+  { key: 'UNTIMEOUT', label: 'Untimeouts' },
 ];
 const ACTION_LABEL: Record<string, string> = { massdv: 'Mass DV', delnpcs: 'Del NPCs', delnpcvehicles: 'Del NPC cars' };
 const WORLD_TOOLS = [
@@ -92,6 +106,7 @@ export default function StaffClient({
   const [feed, setFeed] = useState<ModerationLog[]>(recent);
   const [scope, setScope] = useState<Scope>('game');
   const [banHours, setBanHours] = useState(24);
+  const [timeoutMinutes, setTimeoutMinutes] = useState(60);
   const [game, setGame] = useState<GameAction[]>(gameActions);
   const [gameQuery, setGameQuery] = useState('');
   const [histFilter, setHistFilter] = useState<HistFilter>('ALL');
@@ -173,7 +188,7 @@ export default function StaffClient({
     });
   }
 
-  const actions: ModerationAction[] = canModerate ? ['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN'] : ['NOTE', 'WARN'];
+  const actions: ModerationAction[] = canModerate ? ['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN', 'TIMEOUT', 'UNTIMEOUT'] : ['NOTE', 'WARN'];
   const counts = (t: ModerationAction) => history.filter((h) => h.action_type === t && !parseRevoked(h.reason)).length;
   const typeCount = (t: HistFilter) => (t === 'ALL' ? history.length : history.filter((h) => h.action_type === t).length);
   const shownHistory = histFilter === 'ALL' ? history : history.filter((h) => h.action_type === histFilter);
@@ -234,6 +249,7 @@ export default function StaffClient({
     if (!target) return;
     const placeText = scope === 'game' ? 'in the FiveM server' : scope === 'discord' ? 'on Discord' : 'on Discord and in the FiveM server';
     if ((action === 'KICK' || action === 'BAN') && !confirm(`${action} ${target.name} ${placeText}?`)) return;
+    if (action === 'TIMEOUT' && !confirm(`Time out ${target.name} for ${TIMEOUT_LENGTHS.find((t) => t.minutes === timeoutMinutes)?.label ?? `${timeoutMinutes} minutes`}?`)) return;
     const fd = new FormData();
     fd.set('action', action);
     fd.set('targetId', (manualId || target.id).replace(/[<@!>]/g, '').trim());
@@ -241,6 +257,7 @@ export default function StaffClient({
     fd.set('reason', reason);
     fd.set('scope', scope);
     fd.set('banHours', String(banHours));
+    fd.set('timeoutMinutes', String(timeoutMinutes));
     startTransition(async () => {
       const r = await takeAction(fd);
       setResult(r);
@@ -391,6 +408,7 @@ export default function StaffClient({
                   <span>{counts('WARN')} warns</span>
                   <span>{counts('KICK')} kicks</span>
                   <span>{counts('BAN')} bans</span>
+                  <span>{counts('TIMEOUT')} timeouts</span>
                 </div>
               </div>
 
@@ -409,7 +427,23 @@ export default function StaffClient({
                     </button>
                   ))}
                 </div>
-                {action !== 'NOTE' && (
+                {action === 'TIMEOUT' && (
+                  <label className="flex items-center gap-2 text-[10px] font-mono text-neutral-500 uppercase tracking-wider">
+                    Timeout length
+                    <select
+                      value={timeoutMinutes}
+                      onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
+                      className="bg-neutral-950 border border-neutral-700 text-neutral-200 px-2 py-1 text-xs normal-case"
+                    >
+                      {TIMEOUT_LENGTHS.map((t) => (
+                        <option key={t.minutes} value={t.minutes}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {action !== 'NOTE' && action !== 'TIMEOUT' && action !== 'UNTIMEOUT' && (
                   <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-wider">Apply to</span>
@@ -458,7 +492,7 @@ export default function StaffClient({
                 <button
                   disabled={pending}
                   className={`px-4 py-2 disabled:opacity-50 text-white text-xs font-mono uppercase tracking-wider cursor-pointer ${
-                    action === 'BAN' || action === 'KICK' ? 'bg-red-600 hover:bg-red-700' : 'bg-[#5865F2] hover:bg-[#4752c4]'
+                    action === 'BAN' || action === 'KICK' || action === 'TIMEOUT' ? 'bg-red-600 hover:bg-red-700' : 'bg-[#5865F2] hover:bg-[#4752c4]'
                   }`}
                 >
                   {pending ? 'Working...' : `Submit ${action.toLowerCase()}`}

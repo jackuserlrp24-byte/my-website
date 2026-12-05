@@ -80,7 +80,7 @@ export interface RoleRequest {
   reviewed_at: string | null;
 }
 
-export type ModerationAction = 'NOTE' | 'WARN' | 'KICK' | 'BAN' | 'UNBAN';
+export type ModerationAction = 'NOTE' | 'WARN' | 'KICK' | 'BAN' | 'UNBAN' | 'TIMEOUT' | 'UNTIMEOUT';
 
 // Same table the Management > Moderation Logs tab reads.
 export interface ModerationLog {

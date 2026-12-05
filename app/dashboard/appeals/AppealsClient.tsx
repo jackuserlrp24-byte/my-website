@@ -23,6 +23,8 @@ const ACTION_BADGE: Record<ModerationAction, string> = {
   KICK: 'text-orange-300',
   BAN: 'text-red-300',
   UNBAN: 'text-emerald-300',
+  TIMEOUT: 'text-purple-300',
+  UNTIMEOUT: 'text-teal-300',
 };
 
 export default function AppealsClient({ initial, canDecide, guildId }: { initial: BanAppeal[]; canDecide: boolean; guildId: string }) {

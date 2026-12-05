@@ -5,7 +5,7 @@ import type { ModerationLog } from '@/lib/portal-types';
 
 export const dynamic = 'force-dynamic';
 
-type Row = { name: string; WARN: number; KICK: number; BAN: number; UNBAN: number; NOTE: number; total: number; last: string };
+type Row = { name: string; WARN: number; KICK: number; BAN: number; UNBAN: number; TIMEOUT: number; UNTIMEOUT: number; NOTE: number; total: number; last: string };
 
 export default async function StaffActivityPage({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const user = await getPortalUser();
@@ -29,7 +29,7 @@ export default async function StaffActivityPage({ searchParams }: { searchParams
   const byTarget = new Map<string, { name: string; n: number }>();
   for (const l of logs) {
     const name = l.moderator_name || 'Unknown';
-    const r = byMod.get(name) ?? { name, WARN: 0, KICK: 0, BAN: 0, UNBAN: 0, NOTE: 0, total: 0, last: l.created_at };
+    const r = byMod.get(name) ?? { name, WARN: 0, KICK: 0, BAN: 0, UNBAN: 0, TIMEOUT: 0, UNTIMEOUT: 0, NOTE: 0, total: 0, last: l.created_at };
     r[l.action_type] += 1;
     r.total += 1;
     if (l.created_at > r.last) r.last = l.created_at;
@@ -38,7 +38,7 @@ export default async function StaffActivityPage({ searchParams }: { searchParams
     const day = l.created_at.slice(0, 10);
     byDay.set(day, (byDay.get(day) ?? 0) + 1);
 
-    if (l.action_type !== 'NOTE' && l.action_type !== 'UNBAN') {
+    if (l.action_type !== 'NOTE' && l.action_type !== 'UNBAN' && l.action_type !== 'UNTIMEOUT') {
       const t = byTarget.get(l.discord_id) ?? { name: l.username || l.discord_id, n: 0 };
       t.n += 1;
       byTarget.set(l.discord_id, t);
