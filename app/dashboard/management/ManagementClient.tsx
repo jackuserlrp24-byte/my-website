@@ -436,7 +436,7 @@ Submitted At: ${selectedUser.created_at ? new Date(selectedUser.created_at).toLo
                 <input type="hidden" name="creator" value={currentModName} />
                 <div>
                   <label className="block text-[10px] text-neutral-400 mb-1">Patrol Title</label>
-                  <input type="text" name="title" required placeholder="e.g. Joint Agency Patrol" className="w-full bg-neutral-900 border border-neutral-800 px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-[#5865F2]" />
+                  <input type="text" name="title" required defaultValue="Server - Organised Patrol" className="w-full bg-neutral-900 border border-neutral-800 px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-[#5865F2]" />
                 </div>
                 <div>
                   <label className="block text-[10px] text-neutral-400 mb-1">Date</label>

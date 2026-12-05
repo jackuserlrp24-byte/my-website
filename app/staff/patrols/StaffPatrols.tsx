@@ -56,7 +56,7 @@ export default function StaffPatrols() {
             <form ref={formRef} onSubmit={submit} className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-3">
               <label className="md:col-span-2 block">
                 <span className="block text-[10px] text-neutral-400 mb-1">Patrol title</span>
-                <input name="title" required placeholder="e.g. Joint Agency Patrol" className={input} />
+                <input name="title" required defaultValue="Server - Organised Patrol" className={input} />
               </label>
               <label className="block">
                 <span className="block text-[10px] text-neutral-400 mb-1">Date</span>

@@ -283,6 +283,45 @@ function handleAppealModal(body: Interaction & { data?: { custom_id?: string; co
   return finishAppeal(body, id, false, note);
 }
 
+/** Patrol Book On / Not Attending. Runs after Discord has been answered, so a slow lookup can never time the click out. */
+async function runPatrolButton(body: Interaction, customId: string, userName: string, table: string, recordLabel: string) {
+  const messageId = body.message?.id;
+  const { data: patrol } = await supabase.from(table).select('*').eq('discord_message_id', messageId).maybeSingle();
+  if (!patrol) {
+    await followUp(body, `Error: Could not locate active ${recordLabel} record for this message.`);
+    return;
+  }
+
+  let attending: string[] = patrol.attending || [];
+  let unattending: string[] = patrol.unattending || [];
+  attending = attending.filter((n: string) => n !== userName);
+  unattending = unattending.filter((n: string) => n !== userName);
+
+  if (customId.endsWith('_book_on')) attending.push(userName);
+  else unattending.push(userName);
+
+  const { error } = await supabase.from(table).update({ attending, unattending }).eq('id', patrol.id);
+  if (error) {
+    console.error('Patrol save failed:', error.message);
+    await followUp(body, 'Could not save that. Please try again.');
+    return;
+  }
+
+  const bookedOnList = attending.length > 0 ? attending.map((n: string) => `• ${n}`).join('\n') : 'No personnel booked on yet.';
+  const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `• ${n}`).join('\n') : 'No personnel marked absent.';
+
+  const embed = (body.message?.embeds?.[0] || {}) as { fields?: { name: string; value: string; inline?: boolean }[] };
+  if (embed.fields) {
+    embed.fields = embed.fields.map((field) => {
+      if (field.name.startsWith('Booked On')) return { name: `Booked On (${attending.length})`, value: bookedOnList, inline: true };
+      if (field.name.startsWith('Not Attending')) return { name: `Not Attending (${unattending.length})`, value: notAttendingList, inline: true };
+      return field;
+    });
+  }
+
+  await editOriginal(body, { embeds: [embed] });
+}
+
 export async function POST(request: Request) {
   try {
     const signature = request.headers.get('x-signature-ed25519');
@@ -343,96 +382,55 @@ export async function POST(request: Request) {
         return NextResponse.json({ type: 4, data: { content: 'Could not resolve Discord ID.', flags: 64 } });
       }
 
-      // Prioritize Discord Guild Nickname
-      let userName = member?.nick || discordUser?.global_name || discordUser?.username;
+      const resolveUserName = async (): Promise<string> => {
+        // Prioritize Discord Guild Nickname
+        let userName = member?.nick || discordUser?.global_name || discordUser?.username;
 
-      if (!member?.nick) {
-        const { data: whitelistRecord } = await supabase
-          .from('user_whitelists')
-          .select('collar_number, rp_name, forename, surname')
-          .eq('discord_id', discordId)
-          .maybeSingle();
+        if (!member?.nick) {
+          const { data: whitelistRecord } = await supabase
+            .from('user_whitelists')
+            .select('collar_number, rp_name, forename, surname')
+            .eq('discord_id', discordId)
+            .maybeSingle();
 
-        if (whitelistRecord) {
-          const collar = whitelistRecord.collar_number ? `[${whitelistRecord.collar_number}] ` : '';
-          const name = whitelistRecord.rp_name || `${whitelistRecord.forename} ${whitelistRecord.surname}`;
-          userName = `${collar}${name}`;
-        } else if (DISCORD_BOT_TOKEN && DISCORD_GUILD_ID) {
-          try {
-            const memberRes = await fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
-              headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}` }
-            });
-            if (memberRes.ok) {
-              const memberData = await memberRes.json();
-              if (memberData.nick) {
-                userName = memberData.nick;
+          if (whitelistRecord) {
+            const collar = whitelistRecord.collar_number ? `[${whitelistRecord.collar_number}] ` : '';
+            const name = whitelistRecord.rp_name || `${whitelistRecord.forename} ${whitelistRecord.surname}`;
+            userName = `${collar}${name}`;
+          } else if (DISCORD_BOT_TOKEN && DISCORD_GUILD_ID) {
+            try {
+              const memberRes = await fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
+                headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}` }
+              });
+              if (memberRes.ok) {
+                const memberData = await memberRes.json();
+                if (memberData.nick) {
+                  userName = memberData.nick;
+                }
               }
+            } catch (e) {
+              console.error('Failed to fetch guild member nickname:', e);
             }
-          } catch (e) {
-            console.error('Failed to fetch guild member nickname:', e);
           }
         }
-      }
+        return userName as string;
+      };
 
       if (table === 'trainings') {
-        return handleTrainingButton(body, customId, userName, discordId);
+        return handleTrainingButton(body, customId, await resolveUserName(), discordId);
       }
 
-      const messageId = body.message?.id;
-      const { data: patrol } = await supabase
-        .from(table)
-        .select('*')
-        .eq('discord_message_id', messageId)
-        .maybeSingle();
-
-      if (!patrol) {
-        return NextResponse.json({
-          type: 4,
-          data: { content: `Error: Could not locate active ${recordLabel} record for this message.`, flags: 64 }
-        });
-      }
-
-      let attending: string[] = patrol.attending || [];
-      let unattending: string[] = patrol.unattending || [];
-
-      attending = attending.filter((n: string) => n !== userName);
-      unattending = unattending.filter((n: string) => n !== userName);
-
-      const actionType = customId.endsWith('_book_on') ? 'attending' : 'unattending';
-      if (actionType === 'attending') {
-        attending.push(userName);
-      } else {
-        unattending.push(userName);
-      }
-
-      await supabase
-        .from(table)
-        .update({ attending, unattending })
-        .eq('id', patrol.id);
-
-      const bookedOnList = attending.length > 0 ? attending.map((n: string) => `• ${n}`).join('\n') : 'No personnel booked on yet.';
-      const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `• ${n}`).join('\n') : 'No personnel marked absent.';
-
-      const embed = body.message?.embeds?.[0] || {};
-      if (embed.fields) {
-        embed.fields = embed.fields.map((field: { name: string; value: string; inline?: boolean }) => {
-          if (field.name.startsWith('Booked On')) {
-            return { name: `Booked On (${attending.length})`, value: bookedOnList, inline: true };
-          }
-          if (field.name.startsWith('Not Attending')) {
-            return { name: `Not Attending (${unattending.length})`, value: notAttendingList, inline: true };
-          }
-          return field;
-        });
-      }
-
-      return NextResponse.json({
-        type: 7,
-        data: {
-          embeds: [embed],
-          components: body.message?.components || []
+      // Patrols: acknowledge Discord straight away (3 second limit), then look the name up, save and edit the post.
+      after(async () => {
+        try {
+          const userName = await resolveUserName();
+          await runPatrolButton(body, customId, userName, table, recordLabel);
+        } catch (e) {
+          console.error('Patrol button failed:', e);
+          await followUp(body, 'Something went wrong saving that. Please try again.');
         }
       });
+      return NextResponse.json({ type: 6 });
     }
 
     // Modal submit (deny reason)
