@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import LocalTime from '@/app/components/LocalTime';
-import { useServerStatus } from '@/app/components/useServerStatus';
+import { useServerStatus, type ServerPlayer } from '@/app/components/useServerStatus';
 import type { GuildMemberLite } from '@/lib/discord';
 import type { ActionResult, GameAction, ModerationAction, ModerationLog } from '@/lib/portal-types';
 import { getGameActions, getHistory, runWorldAction, searchMembers, takeAction } from './actions';
@@ -35,6 +35,11 @@ const BAN_LENGTHS = [
   { hours: 720, label: '30 days' },
   { hours: 0, label: 'Permanent' },
 ];
+// In-game names look like "[123] John Smith" (collar number + RP name). Split them so we can look the person up.
+function splitGameName(name: string): { collar: string | null; rp: string } {
+  const m = name.match(/^\s*\[([^\]]+)\]\s*(.*)$/);
+  return m ? { collar: m[1].trim(), rp: m[2].trim() || name.trim() } : { collar: null, rp: name.trim() };
+}
 const ACTION_LABEL: Record<string, string> = { massdv: 'Mass DV', delnpcs: 'Del NPCs', delnpcvehicles: 'Del NPC cars' };
 const WORLD_TOOLS = [
   { kind: 'massdv', title: 'Mass DV', hint: 'Warns everyone, then after 30 seconds deletes every empty vehicle (and AI peds).', confirm: 'Run a Mass DV? Everyone gets a 30 second warning, then all empty vehicles are deleted.' },
@@ -72,6 +77,8 @@ export default function StaffClient({
   const [scope, setScope] = useState<Scope>('game');
   const [banHours, setBanHours] = useState(24);
   const [game, setGame] = useState<GameAction[]>(gameActions);
+  const [gameQuery, setGameQuery] = useState('');
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
   const status = useServerStatus();
   const live = status.loaded ? { online: status.isOnline, count: status.players.length, max: status.maxClients } : null;
 
@@ -84,6 +91,35 @@ export default function StaffClient({
     }, 10000);
     return () => clearInterval(t);
   }, [waiting]);
+
+  const gamePlayers = useMemo(() => {
+    const q = gameQuery.trim().toLowerCase();
+    if (!q) return status.players;
+    return status.players.filter((p) => p.name.toLowerCase().includes(q) || String(p.id) === q || String(p.id).startsWith(q));
+  }, [status.players, gameQuery]);
+
+  // Click someone in the in-game list: find their Discord account from their in-game name, then open them.
+  function pickPlayer(p: ServerPlayer) {
+    setResolvingId(p.id);
+    setResult(null);
+    startTransition(async () => {
+      const { collar, rp } = splitGameName(p.name);
+      let found = await searchMembers(rp);
+      if (!found.length && collar) found = await searchMembers(collar);
+      setResolvingId(null);
+      if (found.length === 1) {
+        pick(found[0]);
+      } else if (found.length > 1) {
+        setQuery(rp);
+        setResults(found);
+        setResult({ ok: true, message: `${found.length} members match "${p.name}" - pick the right one below.` });
+      } else {
+        setQuery(rp);
+        setResults([]);
+        setResult({ ok: false, message: `Could not match "${p.name}" to a Discord member. Try the search box above.` });
+      }
+    });
+  }
 
   const actions: ModerationAction[] = canModerate ? ['NOTE', 'WARN', 'KICK', 'BAN', 'UNBAN'] : ['NOTE', 'WARN'];
   const counts = (t: ModerationAction) => history.filter((h) => h.action_type === t).length;
@@ -179,6 +215,47 @@ export default function StaffClient({
                 {live.online ? `${live.count} / ${live.max} players in game` : 'Server offline'}
               </p>
             )}
+            <div className="pt-3 mt-1 border-t border-neutral-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] font-mono text-neutral-400 uppercase tracking-widest">In game now</h4>
+                {live && live.online && (
+                  <span className="text-[10px] font-mono text-neutral-500">
+                    {gamePlayers.length === status.players.length ? `${status.players.length} players` : `${gamePlayers.length} of ${status.players.length}`}
+                  </span>
+                )}
+              </div>
+              <input
+                value={gameQuery}
+                onChange={(e) => setGameQuery(e.target.value)}
+                placeholder="Search players in game (name, collar or server ID)"
+                className={inputClass}
+              />
+              {!status.loaded ? (
+                <p className="text-xs font-mono text-neutral-600">Loading players...</p>
+              ) : !status.isOnline ? (
+                <p className="text-xs font-mono text-neutral-600">Server offline - nobody to show.</p>
+              ) : status.players.length === 0 ? (
+                <p className="text-xs font-mono text-neutral-600">Nobody is in game right now.</p>
+              ) : gamePlayers.length === 0 ? (
+                <p className="text-xs font-mono text-neutral-600">No player matches &quot;{gameQuery}&quot;.</p>
+              ) : (
+                <div className="flex flex-col gap-1 max-h-[320px] overflow-y-auto">
+                  {gamePlayers.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => pickPlayer(p)}
+                      disabled={pending && resolvingId === p.id}
+                      className="flex items-center gap-3 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-60 border border-neutral-800 px-3 py-2 text-left cursor-pointer"
+                    >
+                      <span className="w-9 shrink-0 text-[11px] font-mono text-[#5865F2]">#{p.id}</span>
+                      <span className="text-xs text-neutral-200 font-semibold truncate">{p.name}</span>
+                      <span className="ml-auto text-[10px] font-mono text-neutral-500">{resolvingId === p.id ? 'finding...' : `${p.ping}ms`}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {results.length > 0 && (
               <div className="flex flex-col gap-1">
                 {results.map((m) => (
