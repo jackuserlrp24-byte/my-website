@@ -125,34 +125,20 @@ export default async function DashboardPage() {
         {/* Right Columns: The 3 Main Cards */}
         <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
           
-          {/* Server Roster */}
-          <div className={`border p-6 flex flex-col justify-between backdrop-blur-md transition-colors ${
-            hasAccess 
-              ? 'bg-neutral-900/80 border-neutral-800 hover:border-neutral-700' 
-              : 'bg-neutral-950/50 border-neutral-900 opacity-60'
-          }`}>
+          {/* Server Roster (unlocked for everyone) */}
+          <div className="bg-neutral-900/80 border border-neutral-800 hover:border-neutral-700 p-6 flex flex-col justify-between backdrop-blur-md transition-colors">
             <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">Server Roster</h3>
-                {!hasAccess && <span className="text-[10px] font-mono text-neutral-500 uppercase">Locked</span>}
               </div>
               <p className="text-xs text-neutral-400 leading-relaxed">View active department personnel, division assignments, ranks, and operational readiness statuses.</p>
             </div>
-            {hasAccess ? (
-              <Link
-                href="/dashboard/roster"
-                className="mt-6 block w-full py-3 text-center bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors cursor-pointer"
-              >
-                View Roster
-              </Link>
-            ) : (
-              <button 
-                disabled
-                className="mt-6 w-full py-3 bg-neutral-900 border border-neutral-800 text-neutral-600 text-xs font-semibold tracking-wider uppercase cursor-not-allowed"
-              >
-                Coming Soon
-              </button>
-            )}
+            <Link
+              href="/dashboard/roster"
+              className="mt-6 block w-full py-3 text-center bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+            >
+              View Roster
+            </Link>
           </div>
 
           {/* Training Calendar (unlocked for everyone) */}

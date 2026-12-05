@@ -1,5 +1,7 @@
-import { MANAGEMENT_ROLE_IDS, supabaseAdmin } from '@/lib/portal';
-import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, TRAINER_ROLE_ID } from '@/lib/training-config';
+import { DEVELOPER_ROLE_IDS, MANAGEMENT_ROLE_IDS, WHITELISTED_ROLES, supabaseAdmin } from '@/lib/portal';
+import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, TRAINER_ROLE_ID } from '@/lib/training-config';
+import { CIV_COMMAND_ROLE_ID, LAS_COMMAND_ROLE_ID, LAS_MEMBER_ROLE_ID, LFB_COMMAND_ROLE_ID } from '@/lib/departments';
+import { LAS_RANK_ROLE_IDS } from '@/lib/las-ranks';
 
 const API = 'https://discord.com/api/v10';
 
@@ -17,17 +19,43 @@ export interface RosterGroup {
   members: RosterMember[];
 }
 
-// A person is listed once, under the first group they match (top = most senior).
+const envList = (v: string | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+// Each group is one dropdown on the roster page. A person is listed once, under the first group they match (top = first).
+//   LFB and Civ Operations have no "member" role in the code yet: set DISCORD_LFB_MEMBER_ROLE_ID / DISCORD_CIV_MEMBER_ROLE_ID
+//   (comma-separate several IDs if needed). Their command roles are included automatically.
 const GROUPS: { key: string; label: string; ids: string[] }[] = [
-  { key: 'ownership', label: 'Ownership', ids: OWNERSHIP_ROLE_IDS },
-  { key: 'management', label: 'Management', ids: MANAGEMENT_ROLE_IDS.filter((r) => !OWNERSHIP_ROLE_IDS.includes(r)) },
-  { key: 'gold', label: 'Gold Command', ids: [GOLD_ROLE_ID] },
-  { key: 'silver', label: 'Silver Command', ids: [SILVER_ROLE_ID] },
-  { key: 'bronze', label: 'Bronze Command', ids: [BRONZE_ROLE_ID] },
-  { key: 'staff', label: 'Staff', ids: [STAFF_ROLE_ID] },
-  { key: 'trainers', label: 'Trainers', ids: [TRAINER_ROLE_ID] },
-  { key: 'developers', label: 'Developers', ids: [DEV_ROLE_ID] },
-].map((g) => ({ ...g, ids: g.ids.filter(Boolean) }));
+  {
+    key: 'slt',
+    label: 'Senior Leadership Team',
+    ids: [...MANAGEMENT_ROLE_IDS, GOLD_ROLE_ID, SILVER_ROLE_ID, BRONZE_ROLE_ID],
+  },
+  {
+    key: 'community',
+    label: 'Central Operations Community',
+    ids: [STAFF_ROLE_ID, TRAINER_ROLE_ID, DEV_ROLE_ID, ...DEVELOPER_ROLE_IDS],
+  },
+  {
+    key: 'las',
+    label: 'London Ambulance Service',
+    ids: [...LAS_RANK_ROLE_IDS, LAS_MEMBER_ROLE_ID, LAS_GOLD_ROLE_ID, LAS_COMMAND_ROLE_ID],
+  },
+  {
+    key: 'lfb',
+    label: 'London Fire Brigade',
+    ids: [...envList(process.env.DISCORD_LFB_MEMBER_ROLE_ID), LFB_COMMAND_ROLE_ID],
+  },
+  {
+    key: 'civ',
+    label: 'Civ Operations Command',
+    ids: [...envList(process.env.DISCORD_CIV_MEMBER_ROLE_ID), CIV_COMMAND_ROLE_ID],
+  },
+  {
+    key: 'met',
+    label: 'Metropolitan Police',
+    ids: WHITELISTED_ROLES,
+  },
+].map((g) => ({ ...g, ids: Array.from(new Set(g.ids.filter(Boolean))) }));
 
 interface RawMember {
   nick?: string | null;
