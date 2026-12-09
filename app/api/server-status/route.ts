@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/portal';
 import { timingSafeEqual } from '@/lib/edge-crypto';
+import { sendPatrolReminders } from '@/lib/patrol-remind';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +18,20 @@ function authorised(req: Request): boolean {
   const given = req.headers.get('authorization') ?? '';
   const expected = `Bearer ${secret}`;
   return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+// The game server hits this every 5s, so it doubles as the heartbeat for the patrol "starts in 5 minutes" ping
+// (no external cron needed). Each patrol is claimed in the database before it is sent, so it only ever pings once.
+let lastReminderCheck = 0;
+async function checkPatrolReminders() {
+  const now = Date.now();
+  if (now - lastReminderCheck < 20000) return;
+  lastReminderCheck = now;
+  try {
+    await sendPatrolReminders();
+  } catch (e) {
+    console.error('Patrol reminder check failed:', e);
+  }
 }
 
 export async function POST(req: Request) {
@@ -36,6 +51,7 @@ export async function POST(req: Request) {
       console.error('server-status save failed:', error.message);
       return NextResponse.json({ error: 'Could not save status' }, { status: 500 });
     }
+    await checkPatrolReminders();
     return NextResponse.json({ success: true });
   } catch {
     return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });

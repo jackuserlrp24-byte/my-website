@@ -64,9 +64,20 @@ export function parsePatrolDate(text: string | null, createdAt: Date): string | 
 }
 
 export const parseClock = (s: string | undefined): string | null => {
-  const x = (s || '').match(/(\d{1,2})[:.]?(\d{2})/);
-  if (!x || +x[1] > 23 || +x[2] > 59) return null;
-  return `${pad(+x[1])}:${pad(+x[2])}`;
+  const t = (s || '').trim();
+  const x = t.match(/(\d{1,2})(?:[:.]?(\d{2}))?\s*([ap]\.?m\.?)?/i);
+  if (!x) return null;
+  let h = +x[1];
+  const min = x[2] ? +x[2] : 0;
+  if (x[3]) {
+    const pm = x[3][0].toLowerCase() === 'p';
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (pm ? 12 : 0);
+  } else if (!x[2]) {
+    return null; // a bare number like "8" is too ambiguous
+  }
+  if (h > 23 || min > 59) return null;
+  return `${pad(h)}:${pad(min)}`;
 };
 
 /** When the patrol is over. Unreadable date -> 24h after it was posted (same window the portal shows it for). */
