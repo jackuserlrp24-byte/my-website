@@ -17,6 +17,7 @@ export interface GuideStep {
 
 export interface GuideQuestion {
   id: string;
+  category: string;
   question: string;
   hint: string;
   intro: string;
@@ -26,6 +27,7 @@ export interface GuideQuestion {
 export const QUESTIONS: GuideQuestion[] = [
   {
     id: 'how-to-get-on-duty',
+    category: 'Onboarding & Kit',
     question: 'How to get on Duty?',
     hint: 'EUP, radio and MDT sign on',
     intro: 'Follow these steps in order to get ready and go on duty.',
@@ -71,6 +73,7 @@ export const QUESTIONS: GuideQuestion[] = [
   },
   {
     id: 'taser-and-trainings',
+    category: 'Qualifications',
     question: 'How do I get my Taser / attend trainings?',
     hint: 'Training Calendar',
     intro: 'Trainings, including Taser, are booked from the Training Calendar.',
