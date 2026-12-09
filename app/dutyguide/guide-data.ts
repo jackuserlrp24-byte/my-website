@@ -44,6 +44,15 @@ export const QUESTIONS: GuideQuestion[] = [
         ],
       },
       {
+        title: 'Get your kit from the boot',
+        text: 'Open your vehicle boot to take your equipment, tools and uniform extras, and to hand them back when you finish.',
+        images: [
+          { src: '/dutyguide/boot-01.webp', title: 'Open the vehicle boot', caption: 'Go to the rear of your vehicle and select Open Vehicle Boot.' },
+          { src: '/dutyguide/boot-02.webp', title: 'Take your kit', caption: 'Use the arrow keys to browse, then press Enter to take or return an item.' },
+          { src: '/dutyguide/boot-03.webp', title: 'Return your kit', caption: 'Pick the category, then press Enter on the item you are carrying.' },
+        ],
+      },
+      {
         title: 'Get to know your radio',
         text: 'This is your Sepura radio. Here is every screen you will see and what each key does.',
         images: [
@@ -58,16 +67,38 @@ export const QUESTIONS: GuideQuestion[] = [
         ],
       },
       {
-        title: 'Sign on to the MDT',
-        text: 'Book on duty from the Toughbook in your vehicle.',
+        title: 'Open the MDT and pick your division',
+        text: 'Open the MDT in your vehicle, then choose the app for your division.',
         images: [
-          { src: '/dutyguide/mdt-01.webp', title: 'Log in to the Toughbook', caption: 'Turn the Toughbook on, enter your password, then press Enter.' },
-          { src: '/dutyguide/mdt-02.webp', title: 'Open MPS CAD', caption: 'On the desktop, double-click the MPS CAD icon.' },
-          { src: '/dutyguide/mdt-03.webp', title: 'Fill in the login form', caption: 'Pick your division, enter your pay number and password, then log in.' },
-          { src: '/dutyguide/mdt-04.webp', title: 'Scroll down and log in', caption: 'Scroll to the bottom of the form, then press Login to IVMA.' },
-          { src: '/dutyguide/mdt-05.webp', title: 'You are booked on', caption: 'Once you can see the Home screen you are booked on and ready for tasking.' },
-          { src: '/dutyguide/mdt-06.webp', title: 'Know your main buttons', caption: 'Tap On Patrol to change your status. Only press Urgent Assistance in an emergency.' },
+          { src: '/dutyguide/mdt-01.webp', title: 'Open the MDT', caption: 'Open chat, type /mdt, then press Enter.' },
+          { src: '/dutyguide/mdt-02.webp', title: 'Log in to the Toughbook', caption: 'Turn the Toughbook on, enter your password, then press Enter.' },
+          { src: '/dutyguide/mdt-03.webp', title: 'Pick your division', caption: 'Double-click the app for your division. MPS CAD is covered in this guide.' },
         ],
+      },
+      {
+        title: 'Sign on to MPS CAD',
+        text: 'Book on duty for the Metropolitan Police Service.',
+        images: [
+          { src: '/dutyguide/mdt-04.webp', title: 'Fill in the login form', caption: 'Pick your division, enter your pay number and password, then log in.' },
+          { src: '/dutyguide/mdt-05.webp', title: 'Scroll down and log in', caption: 'Scroll to the bottom of the form, then press Login to IVMA.' },
+          { src: '/dutyguide/mdt-06.webp', title: 'You are booked on', caption: 'Once you can see the Home screen you are booked on and ready for tasking.' },
+          { src: '/dutyguide/mdt-07.webp', title: 'Know your main buttons', caption: 'Tap On Patrol to change your status. Only press Urgent Assistance in an emergency.' },
+        ],
+      },
+      {
+        title: 'Sign on to LFB System',
+        text: 'London Fire Brigade sign-on guide.',
+        comingSoon: true,
+      },
+      {
+        title: 'Sign on to LAS System',
+        text: 'London Ambulance Service sign-on guide.',
+        comingSoon: true,
+      },
+      {
+        title: 'Sign on to LAA System',
+        text: 'London Air Ambulance sign-on guide.',
+        comingSoon: true,
       },
     ],
   },
