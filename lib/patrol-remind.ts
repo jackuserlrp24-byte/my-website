@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/portal';
 import { postMessage } from '@/lib/discord';
 import { londonLocalToUtc } from '@/lib/london-time';
-import { PATROL_CHANNEL_ID, parseClock, parsePatrolDate } from '@/lib/patrol-cleanup';
+import { parseClock, parsePatrolDate } from '@/lib/patrol-cleanup';
+import { isTestPatrolTitle, patrolChannelFor } from '@/lib/patrol-channel';
 
 const LEAD_MS = 5 * 60 * 1000; // ping this long before the patrol starts
 const GRACE_MS = 5 * 60 * 1000; // still send if the scheduler was a little late
@@ -55,10 +56,10 @@ export async function sendPatrolReminders(): Promise<{ checked: number; sent: nu
       .select('id');
     if (!claimed?.length) continue;
 
-    const isTest = /^\[test\]/i.test(p.title || '');
+    const isTest = isTestPatrolTitle(p.title);
     const minsLeft = Math.max(0, Math.round((startsAt - now) / 60000));
     const when = minsLeft > 0 ? `starts in ${minsLeft} minute${minsLeft === 1 ? '' : 's'}` : 'is starting now';
-    const sent = await postMessage(PATROL_CHANNEL_ID, {
+    const sent = await postMessage(patrolChannelFor(p.title), {
       content: `${isTest ? '' : '@everyone '}**${p.title || 'Patrol'}** ${when}. Start connecting to the server and enjoy your roleplay!`,
       allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
     });
@@ -66,7 +67,7 @@ export async function sendPatrolReminders(): Promise<{ checked: number; sent: nu
       result.sent++;
       result.details!.push(`${p.id}: reminder sent`);
     } else {
-      result.details!.push(`${p.id}: Discord refused the message (check the bot can post in the patrol channel)`);
+      result.details!.push(`${p.id}: Discord refused the message (check the bot can post in channel ${patrolChannelFor(p.title)})`);
       await supabaseAdmin.from('patrols').update({ reminded_at: null }).eq('id', p.id); // try again next minute
     }
   }

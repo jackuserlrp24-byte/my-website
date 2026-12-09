@@ -2,8 +2,10 @@ import { supabaseAdmin } from '@/lib/portal';
 import { deleteMessageChecked } from '@/lib/discord';
 import { londonLocalToUtc } from '@/lib/london-time';
 
-// Same channel lib/patrol-post.ts posts to.
-export const PATROL_CHANNEL_ID = '1532786346920247398';
+import { PATROL_CHANNEL_ID, patrolChannelFor } from '@/lib/patrol-channel';
+
+// Same channel lib/patrol-post.ts posts to (test patrols use their own channel, see lib/patrol-channel.ts).
+export { PATROL_CHANNEL_ID };
 const PAUSE_MS = 400;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -99,18 +101,18 @@ export async function clearFinishedPatrolPosts(): Promise<PatrolCleanupResult> {
 
   const { data, error } = await supabaseAdmin
     .from('patrols')
-    .select('id, discord_message_id, date, time, status, created_at')
+    .select('id, title, discord_message_id, date, time, status, created_at')
     .not('discord_message_id', 'is', null)
     .order('created_at', { ascending: false })
     .limit(300);
   if (error || !data?.length) return result;
 
   const now = Date.now();
-  for (const p of data as { id: string; discord_message_id: string; date: string | null; time: string | null; status: string | null; created_at: string }[]) {
+  for (const p of data as { id: string; title: string | null; discord_message_id: string; date: string | null; time: string | null; status: string | null; created_at: string }[]) {
     const finished = p.status === 'CONCLUDED' || patrolEnd(p).getTime() <= now;
     if (!finished) continue;
 
-    if (await deleteMessageChecked(PATROL_CHANNEL_ID, p.discord_message_id)) {
+    if (await deleteMessageChecked(patrolChannelFor(p.title), p.discord_message_id)) {
       await supabaseAdmin.from('patrols').update({ discord_message_id: null }).eq('id', p.id);
       result.patrols++;
     } else {

@@ -7,7 +7,7 @@ const supabase = createClient(
 );
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
-const TARGET_CHANNEL_ID = '1532786346920247398';
+import { patrolChannelFor } from '@/lib/patrol-channel';
 
 export async function POST(request: Request) {
   try {
@@ -27,11 +27,12 @@ export async function POST(request: Request) {
 
     const { data: patrolRecord } = await supabase
       .from('patrols')
-      .select('discord_message_id')
+      .select('discord_message_id, title')
       .eq('id', patrolId)
       .maybeSingle();
 
     if (patrolRecord?.discord_message_id && DISCORD_BOT_TOKEN) {
+      const TARGET_CHANNEL_ID = patrolChannelFor(patrolRecord.title);
       const bookedOnList = attending.length > 0 ? attending.map((n: string) => `• ${n}`).join('\n') : 'No personnel booked on yet.';
       const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `• ${n}`).join('\n') : 'No personnel marked absent.';
 

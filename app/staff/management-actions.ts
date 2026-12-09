@@ -127,7 +127,9 @@ export async function deletePatrol(formData: FormData) {
   if (!patrolId) return;
 
   if (messageId && DISCORD_BOT_TOKEN) {
-    await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${messageId}`, {
+    const { data: pRow } = await supabase.from('patrols').select('title').eq('id', patrolId).maybeSingle();
+    const channelId = /^\[test\]/i.test((pRow?.title || '').trim()) ? '1571300231021203476' : TARGET_CHANNEL_ID;
+    await fetch(`https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}` }
     }).catch(() => {});

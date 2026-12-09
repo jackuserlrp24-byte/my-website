@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/portal';
 import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
-const TARGET_CHANNEL_ID = '1532786346920247398';
+import { patrolChannelFor } from '@/lib/patrol-channel';
 
 /** Creates a patrol: posts the Discord embed (with Book On / Not Attending buttons) and saves it to the portal. */
 export async function postPatrol(formData: FormData): Promise<{ ok: boolean; message: string }> {
@@ -17,6 +17,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   const imageUrl = formData.get('imageUrl') as string;
 
   if (!title) return { ok: false, message: 'Give the patrol a title.' };
+  const channelId = patrolChannelFor(title);
 
   const countRes = await supabaseAdmin.from('patrols').select('id', { count: 'exact', head: true });
   const nextNum = (countRes.count || 0) + 1;
@@ -77,9 +78,10 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   let discordMessageId = null;
   let clearNote = '';
   if (DISCORD_BOT_TOKEN) {
-    // A new patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
-    try {
-      const cleared = await clearChannelMessages(TARGET_CHANNEL_ID);
+    // A new real patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
+    // Test patrols go to their own channel and never wipe anything.
+    if (!isTest) try {
+      const cleared = await clearChannelMessages(channelId);
       clearNote = cleared.error ? ` Could not clear the old messages: ${cleared.error}.` : cleared.removed ? ` Cleared ${cleared.removed} old message${cleared.removed === 1 ? '' : 's'}.` : '';
       // Those old posts are gone, so forget their message ids.
       if (!cleared.error) await supabaseAdmin.from('patrols').update({ discord_message_id: null }).not('discord_message_id', 'is', null);
@@ -87,7 +89,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
       console.error('Could not clear the patrol channel:', e);
       clearNote = ' Could not clear the old messages.';
     }
-    const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
+    const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -132,12 +134,12 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
 /** Deletes a patrol from the portal AND removes the message it posted in the Discord patrol channel. */
 export async function removePatrol(id: string): Promise<{ ok: boolean; message: string }> {
-  const { data: row, error: findErr } = await supabaseAdmin.from('patrols').select('id, discord_message_id').eq('id', id).maybeSingle();
+  const { data: row, error: findErr } = await supabaseAdmin.from('patrols').select('id, title, discord_message_id').eq('id', id).maybeSingle();
   if (findErr) return { ok: false, message: 'Could not look that patrol up. Try again.' };
   if (!row) return { ok: false, message: 'That patrol no longer exists.' };
 
   let discordGone = true;
-  if (row.discord_message_id) discordGone = await deleteMessageChecked(TARGET_CHANNEL_ID, row.discord_message_id);
+  if (row.discord_message_id) discordGone = await deleteMessageChecked(patrolChannelFor(row.title), row.discord_message_id);
 
   const { error } = await supabaseAdmin.from('patrols').delete().eq('id', id);
   if (error) return { ok: false, message: 'Could not delete the patrol. Try again.' };
