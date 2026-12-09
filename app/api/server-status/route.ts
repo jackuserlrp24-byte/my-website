@@ -25,7 +25,7 @@ function authorised(req: Request): boolean {
 let lastReminderCheck = 0;
 async function checkPatrolReminders() {
   const now = Date.now();
-  if (now - lastReminderCheck < 20000) return;
+  if (now - lastReminderCheck < 10000) return;
   lastReminderCheck = now;
   try {
     await sendPatrolReminders();
@@ -59,6 +59,7 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
+  await checkPatrolReminders(); // anyone with the portal open also keeps the reminder on time
   const headers = { 'Cache-Control': 'no-store' };
   const { data } = await supabaseAdmin.from('portal_settings').select('value').eq('key', KEY).maybeSingle();
   let live: { players: { id: number; name: string; ping: number }[]; maxClients: number; lastUpdated: number } | null = null;

@@ -1,6 +1,6 @@
 import { supabaseAdmin } from '@/lib/portal';
 import { postMessage } from '@/lib/discord';
-import { londonLocalToUtc } from '@/lib/london-time';
+import { isLateNightLondon, londonLocalToUtc } from '@/lib/london-time';
 import { PATROL_CHANNEL_ID, parseClock, parsePatrolDate } from '@/lib/patrol-cleanup';
 
 const LEAD_MS = 5 * 60 * 1000; // ping this long before the patrol starts
@@ -58,13 +58,18 @@ export async function sendPatrolReminders(): Promise<{ checked: number; sent: nu
     const isTest = /^\[test\]/i.test(p.title || '');
     const minsLeft = Math.max(0, Math.round((startsAt - now) / 60000));
     const when = minsLeft > 0 ? `starts in ${minsLeft} minute${minsLeft === 1 ? '' : 's'}` : 'is starting now';
+    const silent = isLateNightLondon(); // 9pm-7am UK: still tags, but no push / sound
     const sent = await postMessage(PATROL_CHANNEL_ID, {
       content: `${isTest ? '' : '@everyone '}**${p.title || 'Patrol'}** ${when}. Start connecting to the server and enjoy your roleplay!`,
       allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
+      ...(silent ? { flags: 4096 } : {}), // SUPPRESS_NOTIFICATIONS
     });
     if (sent) {
+      // Remember the message so it can be deleted when the patrol is deleted or a new one is posted.
+      const { error: idErr } = await supabaseAdmin.from('patrols').update({ reminder_message_id: sent }).eq('id', p.id);
+      if (idErr) console.error('Could not save reminder_message_id (run patrols.sql):', idErr.message);
       result.sent++;
-      result.details!.push(`${p.id}: reminder sent`);
+      result.details!.push(`${p.id}: reminder sent${silent ? ' (silent, late night)' : ''}`);
     } else {
       result.details!.push(`${p.id}: Discord refused the message (check the bot can post in the patrol channel)`);
       await supabaseAdmin.from('patrols').update({ reminded_at: null }).eq('id', p.id); // try again next minute

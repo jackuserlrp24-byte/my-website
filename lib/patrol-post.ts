@@ -5,6 +5,23 @@ import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
 
+/** Deletes the "starts in 5 minutes" reminder message(s) of one patrol, or of every patrol when no id is given. */
+async function deleteReminders(patrolId?: string): Promise<void> {
+  try {
+    let q = supabaseAdmin.from('patrols').select('id, reminder_message_id').not('reminder_message_id', 'is', null);
+    if (patrolId) q = q.eq('id', patrolId);
+    const { data, error } = await q;
+    if (error || !data?.length) return; // column missing (run patrols.sql) or nothing to delete
+    for (const r of data as { id: string; reminder_message_id: string }[]) {
+      if (await deleteMessageChecked(TARGET_CHANNEL_ID, r.reminder_message_id)) {
+        await supabaseAdmin.from('patrols').update({ reminder_message_id: null }).eq('id', r.id);
+      }
+    }
+  } catch (e) {
+    console.error('Could not delete patrol reminders:', e);
+  }
+}
+
 /** Creates a patrol: posts the Discord embed (with Book On / Not Attending buttons) and saves it to the portal. */
 export async function postPatrol(formData: FormData): Promise<{ ok: boolean; message: string }> {
   const isTest = formData.get('test') === 'on'; // test patrol: no @everyone ping, nobody is notified
@@ -77,6 +94,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   let discordMessageId = null;
   let clearNote = '';
   if (DISCORD_BOT_TOKEN) {
+    await deleteReminders(); // the old patrols' reminders go too
     // A new patrol announcement wipes the patrol channel first, so only the newest patrol is showing.
     try {
       const cleared = await clearChannelMessages(TARGET_CHANNEL_ID);
@@ -136,6 +154,7 @@ export async function removePatrol(id: string): Promise<{ ok: boolean; message: 
   if (findErr) return { ok: false, message: 'Could not look that patrol up. Try again.' };
   if (!row) return { ok: false, message: 'That patrol no longer exists.' };
 
+  await deleteReminders(id);
   let discordGone = true;
   if (row.discord_message_id) discordGone = await deleteMessageChecked(TARGET_CHANNEL_ID, row.discord_message_id);
 
