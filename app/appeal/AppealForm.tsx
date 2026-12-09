@@ -12,16 +12,18 @@ const labelClass = 'block text-[11px] font-semibold uppercase text-neutral-400 m
 interface Props {
   kind: 'ban' | 'timeout';
   userName: string;
-  status: { status: string; note: string | null; by: string | null; invite?: string | null; reviewedAt: string | null; createdAt: string } | null;
+  messages?: { id: string; name: string; role: string | null; body: string; at: string }[];
+  status: { final?: boolean; status: string; note: string | null; by: string | null; invite?: string | null; reviewedAt: string | null; createdAt: string } | null;
 }
 
-export default function AppealForm({ kind, userName, status }: Props) {
+export default function AppealForm({ kind, userName, status, messages = [] }: Props) {
   const isTimeout = kind === 'timeout';
   const [busy, startTransition] = useTransition();
   const [result, setResult] = useState<ActionResult | null>(null);
   const [done, setDone] = useState(false);
 
   const pending = status?.status === 'pending' || done;
+  const locked = !done && status?.status === 'denied' && !!status.final;
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -54,6 +56,7 @@ export default function AppealForm({ kind, userName, status }: Props) {
         >
           <p className="font-bold uppercase tracking-wider mb-1">Your last appeal was {status.status}</p>
           {status.note && <p className="font-sans whitespace-pre-line">Staff note: {status.note}</p>}
+          {status.status === 'denied' && status.final && <p className="font-sans mt-1">This decision is final. Further appeals regarding this ban will not be reviewed.</p>}
           {status.reviewedAt && (
             <p className="text-[10px] opacity-70 mt-1">
               <LocalTime iso={status.reviewedAt} />
@@ -78,12 +81,27 @@ export default function AppealForm({ kind, userName, status }: Props) {
         </div>
       )}
 
+      {messages.length > 0 && (
+        <div className="bg-neutral-950 border border-neutral-800 divide-y divide-neutral-800">
+          <p className="px-4 py-2 text-[10px] font-mono uppercase tracking-widest text-neutral-400">Messages from staff</p>
+          {messages.map((m) => (
+            <div key={m.id} className="px-4 py-3 text-xs">
+              <p className="font-mono text-[#5865F2] font-bold">
+                {m.name} <span className="text-neutral-500 font-normal">· {m.role ?? 'Staff'} · <LocalTime iso={m.at} /></span>
+              </p>
+              <p className="text-neutral-200 mt-1 whitespace-pre-line break-words">{m.body}</p>
+              <p className="text-neutral-500 mt-2 text-[10px] font-mono">Central Operations Staff Team · Ban Appeals &amp; Moderation</p>
+            </div>
+          ))}
+        </div>
+      )}
+
       {pending ? (
         <div className="bg-amber-500/10 border border-amber-500/30 p-4 text-xs font-mono text-amber-300 leading-relaxed">
           <p className="font-bold uppercase tracking-wider mb-1">Appeal under review</p>
           <p className="font-sans">Staff have your appeal. Check back on this page, or watch your Discord DMs, for the result.</p>
         </div>
-      ) : (
+      ) : locked ? null : (
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
             <label className={labelClass}>Roleplay name (optional)</label>

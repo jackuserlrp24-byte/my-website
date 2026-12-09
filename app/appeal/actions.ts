@@ -3,13 +3,13 @@
 import { cookies } from 'next/headers';
 import { supabaseAdmin } from '@/lib/portal';
 import { parseSessionCookie, SESSION_COOKIE } from '@/lib/discord-auth';
-import { createAppealTicket, logNewAppeal, type BanAppeal } from '@/lib/appeals';
+import { APPEAL_COOLDOWN_HOURS, createAppealTicket, logNewAppeal, type BanAppeal } from '@/lib/appeals';
 import type { ActionResult } from '@/lib/portal-types';
 
 const fail = (message: string): ActionResult => ({ ok: false, message });
 const field = (fd: FormData, key: string, max: number) => String(fd.get(key) ?? '').trim().slice(0, max);
 
-const COOLDOWN_HOURS = 24; // after a denial
+const COOLDOWN_HOURS = APPEAL_COOLDOWN_HOURS; // after a denial
 
 export async function submitAppeal(formData: FormData): Promise<ActionResult> {
   const session = parseSessionCookie((await cookies()).get(SESSION_COOKIE)?.value);
@@ -31,9 +31,10 @@ export async function submitAppeal(formData: FormData): Promise<ActionResult> {
     .eq('discord_id', session.id)
     .order('created_at', { ascending: false })
     .limit(20);
-  const latest = (recent ?? []).find((r) => ((r as { appeal_type?: string }).appeal_type ?? 'ban') === kind) as { status: string; reviewed_at: string | null } | undefined;
+  const latest = (recent ?? []).find((r) => ((r as { appeal_type?: string }).appeal_type ?? 'ban') === kind) as { status: string; reviewed_at: string | null; final_decision?: boolean | null } | undefined;
 
   if (latest?.status === 'pending') return fail('You already have an appeal waiting for review.');
+  if (latest?.status === 'denied' && latest.final_decision) return fail('Your last appeal was denied and the decision is final. Further appeals will not be reviewed.');
   if (latest?.status === 'denied' && latest.reviewed_at) {
     const waitMs = COOLDOWN_HOURS * 3600_000 - (Date.now() - new Date(latest.reviewed_at).getTime());
     if (waitMs > 0) return fail(`Your last appeal was denied. You can appeal again in ${Math.ceil(waitMs / 3600_000)} hour(s).`);

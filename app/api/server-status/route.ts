@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/portal';
 import { timingSafeEqual } from '@/lib/edge-crypto';
-import { sendPatrolReminders } from '@/lib/patrol-remind';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,21 +10,6 @@ export const dynamic = 'force-dynamic';
 // Auth: if FIVEM_MOD_SECRET is set, the POST must send "Authorization: Bearer <FIVEM_MOD_SECRET>" (CO-PortalSync v1.2 does).
 const KEY = 'fivem_live_status';
 const STALE_MS = 20000;
-
-// Free "scheduler": this route is hit every few seconds (FiveM resource POST + the site's status polling), so it also
-// runs the patrol "starts in 5 minutes" check, at most once every 20s per server instance. It is safe to run from many
-// places at once: each patrol claims its reminder before sending, so it can only ever be pinged once.
-let lastReminderCheck = 0;
-async function patrolReminderTick() {
-  const now = Date.now();
-  if (now - lastReminderCheck < 20000) return;
-  lastReminderCheck = now;
-  try {
-    await sendPatrolReminders();
-  } catch (e) {
-    console.error('Patrol reminder tick failed:', e);
-  }
-}
 
 function authorised(req: Request): boolean {
   const secret = process.env.FIVEM_MOD_SECRET;
@@ -52,7 +36,6 @@ export async function POST(req: Request) {
       console.error('server-status save failed:', error.message);
       return NextResponse.json({ error: 'Could not save status' }, { status: 500 });
     }
-    await patrolReminderTick();
     return NextResponse.json({ success: true });
   } catch {
     return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
@@ -60,7 +43,6 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
-  await patrolReminderTick();
   const headers = { 'Cache-Control': 'no-store' };
   const { data } = await supabaseAdmin.from('portal_settings').select('value').eq('key', KEY).maybeSingle();
   let live: { players: { id: number; name: string; ping: number }[]; maxClients: number; lastUpdated: number } | null = null;

@@ -2,6 +2,10 @@ import { supabaseAdmin, MANAGEMENT_ROLE_IDS } from '@/lib/portal';
 import { APPEAL_LOG_CHANNEL_ID, createPrivateChannel, getGuildBan, postMessage, sendDm, sendUnbanNotice, timeoutMember, unbanMember } from '@/lib/discord';
 import { queueGameAction } from '@/lib/game-actions';
 import { GOLD_ROLE_ID, STAFF_ROLE_ID } from '@/lib/training-config';
+import { appealSignature } from '@/lib/appeal-signature';
+import { detectionsEmbed, getDetections } from '@/lib/anticheat';
+
+export const APPEAL_COOLDOWN_HOURS = 24; // after a (non-final) denial
 
 export interface BanAppeal {
   id: string;
@@ -18,6 +22,7 @@ export interface BanAppeal {
   message_id: string | null;
   appeal_type?: 'ban' | 'timeout' | null; // null / missing = ban
   invite_url?: string | null; // single-use rejoin link created when the appeal is accepted
+  final_decision?: boolean | null; // denied for good - no further appeals
   created_at: string;
   reviewed_at: string | null;
 }
@@ -70,11 +75,12 @@ function historyDescription(history: ModLog[]): string {
 export async function createAppealTicket(
   appeal: BanAppeal
 ): Promise<{ ok: true; channelId: string; messageId: string } | { ok: false; error: string }> {
-  const [history, ban, whitelistRes, previous] = await Promise.all([
+  const [history, ban, whitelistRes, previous, detections] = await Promise.all([
     getHistory(appeal.discord_id),
     getGuildBan(appeal.discord_id),
     supabaseAdmin.from('user_whitelists').select('rp_name, collar_number, forename, surname').eq('discord_id', appeal.discord_id).maybeSingle(),
     supabaseAdmin.from('ban_appeals').select('status').eq('discord_id', appeal.discord_id).neq('id', appeal.id),
+    getDetections(appeal.discord_id),
   ]);
 
   const isTimeout = appeal.appeal_type === 'timeout';
@@ -129,6 +135,7 @@ export async function createAppealTicket(
       color: 15548997,
       description: historyDescription(history),
     },
+    ...(detectionsEmbed(detections) ? [detectionsEmbed(detections)!] : []),
   ];
 
   const messageId = await postMessage(channel.id, {
@@ -155,7 +162,7 @@ export type ReviewAppealResult =
   | { ok: false; message: string };
 
 /** Accept (unban everywhere) or deny an appeal. Caller must already have checked the reviewer is Gold / management. */
-export async function reviewAppeal(id: string, accept: boolean, reviewer: string, note: string): Promise<ReviewAppealResult> {
+export async function reviewAppeal(id: string, accept: boolean, reviewer: string, note: string, final = false): Promise<ReviewAppealResult> {
   const { data } = await supabaseAdmin.from('ban_appeals').select('*').eq('id', id).maybeSingle();
   if (!data) return { ok: false, message: 'Appeal not found.' };
   const appeal = data as BanAppeal;
@@ -195,6 +202,15 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
     .select('*')
     .maybeSingle();
   if (!claimed) return { ok: false, message: 'Someone else already decided this appeal.' };
+  const isFinal = !accept && final;
+  if (isFinal) {
+    // Stored separately so a missing column (older database) can never block the decision itself.
+    const { error: finalErr } = await supabaseAdmin.from('ban_appeals').update({ final_decision: true }).eq('id', id);
+    if (finalErr) console.error('Could not save final_decision (run supabase/anticheat-setup.sql):', finalErr.message);
+  }
+  const deniedSig = isFinal
+    ? appealSignature('denied_final')
+    : appealSignature('denied_cooldown', { cooldownUnix: Math.floor(Date.now() / 1000) + APPEAL_COOLDOWN_HOURS * 3600 });
 
   // History entry
   await supabaseAdmin.from('moderation_logs').insert({
@@ -213,7 +229,7 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
       embeds: [
         {
           title: 'Your timeout appeal was accepted',
-          description: 'Your timeout has been removed.',
+          description: `Your timeout has been removed.\n\n${appealSignature('approved')}`,
           color: 5763719,
           fields: cleanNote ? [{ name: 'Staff note', value: cleanNote }] : [],
           footer: { text: 'Central Operations' },
@@ -225,7 +241,7 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
     // Accepted: DM with a brand-new single-use invite so they can rejoin.
     const res = await sendUnbanNotice(appeal.discord_id, {
       title: 'Your ban appeal was accepted',
-      description: 'Your ban has been lifted. Welcome back - once you are in the server, log in to the portal again.',
+      description: `Your ban has been lifted. Once you are in the server, log in to the portal again.\n\n${appealSignature('approved')}`,
       note: cleanNote,
     });
     dmSent = res.dmSent;
@@ -243,7 +259,7 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
       embeds: [
         {
           title: `Your ${isTimeout ? 'timeout' : 'ban'} appeal was denied`,
-          description: `Staff have reviewed your appeal and decided to keep the ${isTimeout ? 'timeout' : 'ban'} in place.`,
+          description: `Staff have reviewed your appeal and decided to keep the ${isTimeout ? 'timeout' : 'ban'} in place.\n\n${deniedSig}`,
           color: 15548997,
           fields: cleanNote ? [{ name: 'Staff note', value: cleanNote }] : [],
           footer: { text: 'Central Operations' },
@@ -262,6 +278,7 @@ export async function reviewAppeal(id: string, accept: boolean, reviewer: string
         fields: [
           { name: 'Player', value: `<@${appeal.discord_id}> (${appeal.username ?? 'Unknown'})`, inline: true },
           { name: 'Decided by', value: reviewer, inline: true },
+          ...(!accept && isFinal ? [{ name: 'Final', value: 'No further appeals', inline: true }] : []),
           ...(accept && !isTimeout ? [{ name: 'Rejoin invite', value: inviteUrl ? 'Created and sent' : 'Not needed / unavailable', inline: true }] : []),
           ...(cleanNote ? [{ name: 'Note', value: cleanNote }] : []),
         ],
@@ -291,4 +308,76 @@ export async function logNewAppeal(appeal: BanAppeal) {
     ],
     allowed_mentions: { parse: [] },
   });
+}
+
+// ---- Messages between staff and the player (sent from the portal) ----
+
+export interface AppealMessage {
+  id: string;
+  appeal_id: string;
+  sender_name: string;
+  sender_role: string | null;
+  body: string;
+  dm_sent: boolean | null;
+  created_at: string;
+}
+
+export async function listAppealMessages(appealId: string): Promise<AppealMessage[]> {
+  const { data } = await supabaseAdmin.from('ban_appeal_messages').select('*').eq('appeal_id', appealId).order('created_at', { ascending: true }).limit(100);
+  return (data ?? []) as AppealMessage[];
+}
+
+/** Staff message: saved, DMed to the player (with the standard signature) and mirrored in the Discord ticket. */
+export async function sendAppealMessage(
+  appealId: string,
+  sender: { name: string; role: string },
+  text: string
+): Promise<{ ok: true; dmSent: boolean } | { ok: false; message: string }> {
+  const body = clip(text, 1500);
+  if (body.length < 2) return { ok: false, message: 'Write a message first.' };
+
+  const { data } = await supabaseAdmin.from('ban_appeals').select('*').eq('id', appealId).maybeSingle();
+  if (!data) return { ok: false, message: 'Appeal not found.' };
+  const appeal = data as BanAppeal;
+
+  const signature = appealSignature('standard');
+  const dmSent = await sendDm(appeal.discord_id, {
+    embeds: [
+      {
+        title: `Message about your ${appeal.appeal_type === 'timeout' ? 'timeout' : 'ban'} appeal`,
+        description: `${body}\n\n${signature}`,
+        color: 5793266,
+        author: { name: `${sender.name} · ${sender.role}` },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+  });
+
+  const { error } = await supabaseAdmin.from('ban_appeal_messages').insert({
+    appeal_id: appealId,
+    sender_name: sender.name,
+    sender_role: sender.role,
+    body,
+    dm_sent: dmSent,
+  });
+  if (error) {
+    console.error('ban_appeal_messages insert failed (run supabase/anticheat-setup.sql):', error.message);
+    return { ok: false, message: 'Could not save the message. Have you run supabase/anticheat-setup.sql?' };
+  }
+
+  if (appeal.channel_id) {
+    await postMessage(appeal.channel_id, {
+      embeds: [
+        {
+          description: `${body}\n\n${signature}`,
+          color: 5793266,
+          author: { name: `${sender.name} · ${sender.role}` },
+          footer: { text: dmSent ? 'Sent to the player by DM' : 'DM failed - the player can read it on the appeal page' },
+          timestamp: new Date().toISOString(),
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    });
+  }
+  return { ok: true, dmSent };
 }

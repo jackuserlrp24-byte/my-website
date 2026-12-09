@@ -267,15 +267,14 @@ function handleAppealButton(body: Interaction, customId: string) {
   const [action, id] = customId.split(':');
   if (!id) return reply('Invalid appeal button.');
 
-  if (action === 'appeal_accept') return finishAppeal(body, id, true, '');
-
-  if (action === 'appeal_deny') {
-    // Ask for the reason the player will be shown.
+  if (action === 'appeal_accept' || action === 'appeal_deny') {
+    const accept = action === 'appeal_accept';
+    // Optional reason - if it is left empty nothing is shown to the player.
     return NextResponse.json({
       type: 9,
       data: {
-        custom_id: `appeal_denymodal:${id}`,
-        title: 'Deny ban appeal',
+        custom_id: `${accept ? 'appeal_acceptmodal' : 'appeal_denymodal'}:${id}`,
+        title: accept ? 'Accept appeal' : 'Deny appeal',
         components: [
           {
             type: 1,
@@ -283,12 +282,11 @@ function handleAppealButton(body: Interaction, customId: string) {
               {
                 type: 4,
                 custom_id: 'note',
-                label: 'Reason shown to the player',
+                label: 'Reason (optional)',
                 style: 2,
-                min_length: 3,
                 max_length: 800,
-                required: true,
-                placeholder: 'Why the ban stays in place',
+                required: false,
+                placeholder: 'Leave empty to send no reason to the player',
               },
             ],
           },
@@ -306,7 +304,7 @@ function handleAppealModal(body: Interaction & { data?: { custom_id?: string; co
   const id = body.data?.custom_id?.split(':')[1];
   const note = body.data?.components?.flatMap((r) => r.components ?? []).find((c) => c.custom_id === 'note')?.value?.trim() ?? '';
   if (!id) return reply('Invalid appeal form.');
-  return finishAppeal(body, id, false, note);
+  return finishAppeal(body, id, body.data?.custom_id?.startsWith('appeal_acceptmodal:') ?? false, note);
 }
 
 type PatrolOutcome = { error: string } | { embed: Record<string, unknown> };
@@ -488,7 +486,7 @@ export async function POST(request: Request) {
     }
 
     // Modal submit (deny reason)
-    if (body.type === 5 && String(body.data?.custom_id ?? '').startsWith('appeal_denymodal:')) {
+    if (body.type === 5 && (String(body.data?.custom_id ?? '').startsWith('appeal_denymodal:') || String(body.data?.custom_id ?? '').startsWith('appeal_acceptmodal:'))) {
       return handleAppealModal(body);
     }
 

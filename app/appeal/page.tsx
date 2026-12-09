@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import Image from 'next/image';
 import { supabaseAdmin } from '@/lib/portal';
 import { parseSessionCookie, SESSION_COOKIE } from '@/lib/discord-auth';
+import { listAppealMessages } from '@/lib/appeals';
 import AppealForm from './AppealForm';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +12,7 @@ export default async function AppealPage({ searchParams }: { searchParams: Promi
   const kind: 'ban' | 'timeout' = (await searchParams).type === 'timeout' ? 'timeout' : 'ban';
   const session = parseSessionCookie((await cookies()).get(SESSION_COOKIE)?.value);
 
-  let latest: { status: string; review_note: string | null; created_at: string; reviewed_at: string | null; reviewed_by: string | null; invite_url?: string | null } | null = null;
+  let latest: { id?: string; final_decision?: boolean | null; status: string; review_note: string | null; created_at: string; reviewed_at: string | null; reviewed_by: string | null; invite_url?: string | null } | null = null;
   if (session) {
     const { data } = await supabaseAdmin
       .from('ban_appeals')
@@ -21,6 +22,8 @@ export default async function AppealPage({ searchParams }: { searchParams: Promi
       .limit(20);
     latest = (data ?? []).find((r) => ((r as { appeal_type?: string }).appeal_type ?? 'ban') === kind) ?? null;
   }
+
+  const messages = latest?.id ? await listAppealMessages(latest.id) : [];
 
   return (
     <main className="relative min-h-screen w-full bg-neutral-950 text-neutral-100 flex items-center justify-center p-4 antialiased">
@@ -52,7 +55,8 @@ export default async function AppealPage({ searchParams }: { searchParams: Promi
           <AppealForm
             kind={kind}
             userName={session.global_name || session.username}
-            status={latest ? { status: latest.status, note: latest.review_note, by: latest.reviewed_by, invite: latest.invite_url ?? null, reviewedAt: latest.reviewed_at, createdAt: latest.created_at } : null}
+            messages={messages.map((m) => ({ id: m.id, name: m.sender_name, role: m.sender_role, body: m.body, at: m.created_at }))}
+            status={latest ? { final: !!latest.final_decision, status: latest.status, note: latest.review_note, by: latest.reviewed_by, invite: latest.invite_url ?? null, reviewedAt: latest.reviewed_at, createdAt: latest.created_at } : null}
           />
         )}
       </div>

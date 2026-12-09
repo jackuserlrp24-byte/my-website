@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import LocalTime from '@/app/components/LocalTime';
-import type { BanAppeal } from '@/lib/appeals';
+import type { AppealMessage, BanAppeal } from '@/lib/appeals';
+import type { AnticheatDetection } from '@/lib/anticheat';
 import type { ActionResult, ModerationAction, ModerationLog } from '@/lib/portal-types';
-import { decideAppeal, getAppealHistory, listAppeals } from './actions';
+import { decideAppeal, getAppealDetections, getAppealHistory, getAppealMessages, listAppeals, sendTicketMessage } from './actions';
 
 type Filter = 'pending' | 'accepted' | 'denied' | 'all';
 
@@ -33,6 +34,10 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
   const [openId, setOpenId] = useState<string | null>(null);
   const [history, setHistory] = useState<Record<string, ModerationLog[]>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [finals, setFinals] = useState<Record<string, boolean>>({});
+  const [detections, setDetections] = useState<Record<string, AnticheatDetection[]>>({});
+  const [messages, setMessages] = useState<Record<string, AppealMessage[]>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ActionResult | null>(null);
   const [busy, startTransition] = useTransition();
 
@@ -56,17 +61,43 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
         setHistory((prev) => ({ ...prev, [a.discord_id]: h }));
       });
     }
+    if (opening && !detections[a.discord_id]) {
+      startTransition(async () => {
+        const d = await getAppealDetections(a.discord_id);
+        setDetections((prev) => ({ ...prev, [a.discord_id]: d }));
+      });
+    }
+    if (opening) {
+      startTransition(async () => {
+        const m = await getAppealMessages(a.id);
+        setMessages((prev) => ({ ...prev, [a.id]: m }));
+      });
+    }
+  }
+
+  function send(a: BanAppeal) {
+    const text = (drafts[a.id] ?? '').trim();
+    if (text.length < 2) {
+      setResult({ ok: false, message: 'Write a message first.' });
+      return;
+    }
+    startTransition(async () => {
+      const r = await sendTicketMessage(a.id, text);
+      setResult(r);
+      if (r.ok) {
+        setDrafts((d) => ({ ...d, [a.id]: '' }));
+        setMessages((prev) => ({ ...prev }));
+        const m = await getAppealMessages(a.id);
+        setMessages((prev) => ({ ...prev, [a.id]: m }));
+      }
+    });
   }
 
   function decide(a: BanAppeal, accept: boolean) {
     const note = notes[a.id] ?? '';
-    if (!accept && note.trim().length < 3) {
-      setResult({ ok: false, message: 'Write a reason before denying - the player is shown it.' });
-      return;
-    }
     if (!confirm(accept ? (a.appeal_type === 'timeout' ? `Accept ${a.username ?? a.discord_id}'s appeal? This removes their timeout.` : `Accept ${a.username ?? a.discord_id}'s appeal? This unbans them and sends them a new Discord invite.`) : `Deny ${a.username ?? a.discord_id}'s appeal?`)) return;
     startTransition(async () => {
-      const r = await decideAppeal(a.id, accept, note);
+      const r = await decideAppeal(a.id, accept, note, !accept && !!finals[a.id]);
       setResult(r);
       setAppeals(await listAppeals());
     });
@@ -178,6 +209,59 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                         </div>
                       </div>
 
+                      {(detections[a.discord_id]?.length ?? 0) > 0 && (
+                        <div>
+                          <p className="text-[10px] font-mono uppercase tracking-widest text-orange-300 mb-1.5">Anti-cheat detections</p>
+                          <div className="bg-neutral-950 border border-orange-500/30 max-h-40 overflow-y-auto divide-y divide-neutral-800">
+                            {detections[a.discord_id].map((d) => (
+                              <div key={d.id} className="p-2.5 text-[11px]">
+                                <span className="font-mono font-bold text-orange-300">{d.label || d.type}</span>
+                                <span className="text-neutral-500 font-mono"> · {d.severity === 'ban' ? 'instant ban' : 'strike'} · </span>
+                                <span className="text-neutral-500 font-mono">
+                                  <LocalTime iso={d.created_at} />
+                                </span>
+                                {d.detail && <p className="text-neutral-300 mt-0.5 break-words">{d.detail}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <p className="text-[10px] font-mono uppercase tracking-widest text-neutral-400 mb-1.5">Messages to the player</p>
+                        <div className="bg-neutral-950 border border-neutral-800 max-h-44 overflow-y-auto divide-y divide-neutral-800">
+                          {(messages[a.id] ?? []).length === 0 ? (
+                            <p className="p-3 text-[11px] font-mono text-neutral-500">No messages yet.</p>
+                          ) : (
+                            messages[a.id].map((m) => (
+                              <div key={m.id} className="p-2.5 text-[11px]">
+                                <span className="font-mono font-bold text-[#5865F2]">{m.sender_name}</span>
+                                <span className="text-neutral-500 font-mono"> · {m.sender_role ?? 'Staff'} · </span>
+                                <span className="text-neutral-500 font-mono">
+                                  <LocalTime iso={m.created_at} />
+                                </span>
+                                <p className="text-neutral-300 mt-0.5 whitespace-pre-line break-words">{m.body}</p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <textarea
+                          value={drafts[a.id] ?? ''}
+                          onChange={(e) => setDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
+                          rows={2}
+                          maxLength={1500}
+                          placeholder="Message the player (sent by DM with the Central Operations Staff Team signature, your name + role shown)"
+                          className={`${inputClass} resize-none mt-2`}
+                        />
+                        <button
+                          disabled={busy}
+                          onClick={() => send(a)}
+                          className="mt-2 w-full py-2 bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                        >
+                          Send message
+                        </button>
+                      </div>
+
                       {a.status === 'pending' ? (
                         canDecide ? (
                           <div className="space-y-2">
@@ -186,9 +270,13 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                               onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
                               rows={3}
                               maxLength={800}
-                              placeholder="Note shown to the player (required to deny, optional to accept)"
+                              placeholder="Reason shown to the player (optional - if empty, no reason is shown)"
                               className={`${inputClass} resize-none`}
                             />
+                            <label className="flex items-center gap-2 text-[11px] font-mono uppercase text-neutral-400 cursor-pointer">
+                              <input type="checkbox" checked={!!finals[a.id]} onChange={(e) => setFinals((f) => ({ ...f, [a.id]: e.target.checked }))} />
+                              If denied: final decision (no further appeals)
+                            </label>
                             <div className="flex gap-2">
                               <button
                                 disabled={busy}
@@ -221,6 +309,7 @@ export default function AppealsClient({ initial, canDecide, guildId }: { initial
                             )}
                           </p>
                           {a.review_note && <p className="text-neutral-400 mt-1 whitespace-pre-line">Note: {a.review_note}</p>}
+                          {a.status === 'denied' && a.final_decision && <p className="text-red-300 mt-1 font-mono uppercase text-[10px]">Final decision - no further appeals</p>}
                           {a.status === 'accepted' && a.invite_url && (
                             <p className="text-neutral-400 mt-1 font-mono break-all">
                               Rejoin invite: <a href={a.invite_url} target="_blank" rel="noopener noreferrer" className="text-[#5865F2] underline">{a.invite_url}</a>
