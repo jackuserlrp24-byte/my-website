@@ -1,74 +1,83 @@
 import { supabaseAdmin } from '@/lib/portal';
-import {
-  TRAININGS_CHANNEL_ID,
-  deleteMessageChecked,
-  getBotUserId,
-  listChannelMessages,
-} from '@/lib/discord';
-import type { Training } from '@/lib/portal-types';
+import { deleteMessage } from '@/lib/discord';
 
-const PAUSE_MS = 400; // stay well inside Discord's rate limits
-const MAX_SCAN_PAGES = 5; // 5 x 100 recent messages looked at for the bot's ping/delay replies
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// ---- ASSUMPTIONS (adjust if your schema differs) -------------------------------------------------------------
+// Table `trainings` with: id, starts_at (timestamptz), completed_at (timestamptz|null),
+// and the Discord post it was published as: channel_id + message_id (text|null).
+// -------------------------------------------------------------------------------------------------------------
 
-export interface TrainingCleanupResult {
-  trainings: number; // finished trainings whose Discord post was removed
-  replies: number; // the bot's delay/cancel ping replies removed with them
-  failed: number;
+const TZ = 'Europe/London';
+
+function londonParts(d: Date) {
+  const p = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d);
+  const n = (t: string) => Number(p.find((x) => x.type === t)?.value);
+  return { y: n('year'), mo: n('month'), d: n('day'), h: n('hour'), mi: n('minute'), s: n('second') };
+}
+
+/** Hour of day (0-23) in London right now. */
+export const londonHour = (now = new Date()) => londonParts(now).h;
+
+/** Offset (ms) between London wall-clock and UTC at a given instant. Handles BST / GMT. */
+function londonOffsetMs(at: Date): number {
+  const p = londonParts(at);
+  return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The instant London's current calendar day began (00:00 London time). Anything earlier than this is "yesterday or older". */
+export function londonStartOfToday(now = new Date()): Date {
+  const { y, mo, d } = londonParts(now);
+  const midnightWall = Date.UTC(y, mo - 1, d, 0, 0, 0);
+  let guess = new Date(midnightWall - londonOffsetMs(now));
+  guess = new Date(midnightWall - londonOffsetMs(guess)); // re-check the offset at the candidate (DST edge)
+  return guess;
+}
+
+export interface CleanupResult {
+  cutoff: string;
+  matched: number;
+  removed: number;
+  discordFailures: number;
+  dryRun: boolean;
+  ids: string[];
 }
 
 /**
- * Clears the trainings channel of finished trainings.
- * - A training is "finished" once it has been marked Complete OR its end time has passed.
- *   Anything still upcoming / running (and not completed) is left completely alone.
- * - Only the training's own Discord post and the bot's replies to it (delay/cancel pings) are deleted.
- *   Other messages in the channel are never touched.
- * - The training stays on the website (history/calendar); only the Discord post goes.
- * Safe to run as often as you like.
+ * Removes trainings that are completed OR were scheduled before today (London time).
+ * Trainings scheduled today (any hour) or in the future are never touched.
  */
-export async function clearFinishedTrainingPosts(): Promise<TrainingCleanupResult> {
-  const result: TrainingCleanupResult = { trainings: 0, replies: 0, failed: 0 };
+export async function cleanupTrainings(opts: { dryRun?: boolean; now?: Date } = {}): Promise<CleanupResult> {
+  const dryRun = !!opts.dryRun;
+  const cutoff = londonStartOfToday(opts.now).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   const { data, error } = await supabaseAdmin
     .from('trainings')
-    .select('id, discord_message_id, discord_channel_id, ends_at')
-    .not('discord_message_id', 'is', null)
-    .or(`ends_at.lte.${new Date().toISOString()},completed_at.not.is.null`);
-  if (error || !data?.length) return result;
+    .select('id, channel_id, message_id')
+    .or(`completed_at.not.is.null,starts_at.lt.${cutoff}`);
+  if (error) throw new Error(`Training cleanup query failed: ${error.message}`);
 
-  const finished = data as Pick<Training, 'id' | 'discord_message_id' | 'discord_channel_id' | 'ends_at'>[];
+  const rows = (data ?? []) as { id: string; channel_id: string | null; message_id: string | null }[];
+  const result: CleanupResult = { cutoff, matched: rows.length, removed: 0, discordFailures: 0, dryRun, ids: rows.map((r) => r.id) };
+  if (dryRun || !rows.length) return result;
 
-  // 1. The bot's delay/cancel ping replies that point at a finished training post.
-  const finishedMessageIds = new Set(finished.map((t) => t.discord_message_id as string));
-  const botId = await getBotUserId();
-  if (botId) {
-    let before: string | undefined;
-    for (let page = 0; page < MAX_SCAN_PAGES; page++) {
-      const msgs = await listChannelMessages(TRAININGS_CHANNEL_ID, before);
-      if (!msgs.length) break;
-      for (const m of msgs) {
-        if (m.authorId === botId && m.referencesId && finishedMessageIds.has(m.referencesId)) {
-          if (await deleteMessageChecked(TRAININGS_CHANNEL_ID, m.id)) result.replies++;
-          else result.failed++;
-          await sleep(PAUSE_MS);
-        }
-      }
-      before = msgs[msgs.length - 1].id;
-      if (msgs.length < 100) break;
+  // Delete the Discord post first. If that throws, keep the row so tomorrow's run retries it instead of orphaning the post.
+  const deletable: string[] = [];
+  for (const r of rows) {
+    try {
+      if (r.channel_id && r.message_id) await deleteMessage(r.channel_id, r.message_id);
+      deletable.push(r.id);
+    } catch (err) {
+      result.discordFailures++;
+      console.error(`Training cleanup: could not delete Discord post for ${r.id}:`, err);
     }
   }
 
-  // 2. The training posts themselves.
-  for (const t of finished) {
-    const ok = await deleteMessageChecked(t.discord_channel_id || TRAININGS_CHANNEL_ID, t.discord_message_id as string);
-    if (ok) {
-      await supabaseAdmin.from('trainings').update({ discord_message_id: null }).eq('id', t.id);
-      result.trainings++;
-    } else {
-      result.failed++; // left in place so tomorrow's run tries again
-    }
-    await sleep(PAUSE_MS);
+  if (deletable.length) {
+    const { error: delErr } = await supabaseAdmin.from('trainings').delete().in('id', deletable);
+    if (delErr) throw new Error(`Training cleanup delete failed: ${delErr.message}`);
+    result.removed = deletable.length;
   }
-
   return result;
 }

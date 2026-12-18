@@ -1,7 +1,7 @@
 import { supabaseAdmin } from '@/lib/portal';
 import { DIVISIONS_CHANNEL_ID, deleteMessage, editMessage, postMessage } from '@/lib/discord';
-import { civApplicationsPayload, divisionsMaintenancePayload, divisionsPayload } from '@/lib/embeds';
-import { CIV_APPLICATIONS_CHANNEL_ID } from '@/lib/training-config';
+import { civApplicationsPayload, divisionsMaintenancePayload, divisionsPayload, lasApplicationsPayload } from '@/lib/embeds';
+import { CIV_APPLICATIONS_CHANNEL_ID, LAS_APPLICATIONS_CHANNEL_ID } from '@/lib/training-config';
 import { getMaintenance } from '@/lib/maintenance';
 import type { Division } from '@/lib/portal-types';
 
@@ -34,6 +34,13 @@ export async function syncDivisionsEmbed(): Promise<boolean> {
     await syncStatusMessage('civ_divisions_message', CIV_APPLICATIONS_CHANNEL_ID, civApplicationsPayload((civ ?? []) as Division[]));
   } catch (err) {
     console.error('CIV status message sync failed:', err);
+  }
+  // LAS recruitment has its own status message in the LAS recruitment channel. Never blocks the main one.
+  try {
+    const { data: las } = await supabaseAdmin.from('divisions').select('*').eq('department', 'LAS').order('sort_order', { ascending: true });
+    await syncStatusMessage('las_divisions_message', LAS_APPLICATIONS_CHANNEL_ID, lasApplicationsPayload((las ?? []) as Division[]));
+  } catch (err) {
+    console.error('LAS status message sync failed:', err);
   }
   return main;
 }

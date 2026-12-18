@@ -187,6 +187,52 @@ export function civApplicationsPayload(all: Division[]) {
   };
 }
 
+/** The London Ambulance Service application status message (lives in the LAS recruitment channel). */
+export function lasApplicationsPayload(all: Division[]) {
+  const divisions = all.filter((d) => d.department.toUpperCase() === 'LAS');
+  const open = divisions.filter((d) => d.status === 'open');
+  const closed = divisions.filter((d) => d.status === 'closed');
+  const withLink = open.filter((d) => !!d.application_url);
+  return {
+    embeds: [
+      {
+        title: 'LONDON AMBULANCE SERVICE RECRUITMENT',
+        description: open.length
+          ? 'The London Ambulance Service is recruiting. Click an OPEN application name or button to open its form. Only applications listed as OPEN are being accepted.'
+          : 'The London Ambulance Service is not recruiting right now. This message updates automatically when applications open.',
+        color: open.length ? 5763719 : 15548997,
+        fields: [
+          {
+            name: `OPEN (${open.length})`,
+            value: open.length
+              ? open.map((d) => (d.application_url ? `**[${d.name}](${d.application_url})**` : `**${d.name}**`) + (d.closes_on ? ` - closes ${formatCloseDate(d.closes_on)}` : '')).join('\n')
+              : 'None currently open.',
+            inline: true,
+          },
+          { name: `CLOSED (${closed.length})`, value: closed.length ? closed.map((d) => d.name).join('\n') : 'None.', inline: true },
+        ],
+        footer: { text: 'Central Operations Portal - last updated' },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          // One link button per open application that has a form (Discord allows 5 per row: 4 applications + the portal link).
+          ...withLink.slice(0, 4).map((d) => ({
+            type: 2,
+            style: 5,
+            label: withLink.length === 1 ? 'Apply' : `Apply: ${d.name}`.slice(0, 80),
+            url: d.application_url as string,
+          })),
+          { type: 2, style: 5, label: 'Apply on Portal', url: `${PORTAL_URL}/las/divisions` },
+        ],
+      },
+    ],
+  };
+}
+
 /** The "Can't Make It" button. It only appears after someone has pressed Attend (in their DM and private confirmation), never on the public post. */
 export const cantMakeRow = (trainingId: string) => ({
   type: 1,

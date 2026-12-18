@@ -19,10 +19,10 @@ interface Props {
 const inputClass =
   'w-full bg-neutral-950 border border-neutral-800 px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-[#5865F2]';
 
-const SERVICES: Record<string, { label: string; full: string; blurb: string; accent: string }> = {
-  'MET POLICE': { label: 'Met Police', full: 'Metropolitan Police Service', blurb: 'Frontline, specialist and investigative policing divisions.', accent: 'bg-[#5865F2]' },
-  LAS: { label: 'LAS', full: 'London Ambulance Service', blurb: 'Emergency medical response recruitment.', accent: 'bg-emerald-500' },
-  LFB: { label: 'LFB', full: 'London Fire Brigade', blurb: 'Fire and rescue recruitment.', accent: 'bg-amber-500' },
+const SERVICES: Record<string, { label: string; full: string; blurb: string; accent: string; logo?: string }> = {
+  'MET POLICE': { label: 'Met Police', full: 'Metropolitan Police Service', blurb: 'Frontline, specialist and investigative policing divisions.', accent: 'bg-[#5865F2]', logo: '/logos/met.png' },
+  LAS: { label: 'LAS', full: 'London Ambulance Service', blurb: 'Emergency medical response recruitment.', accent: 'bg-emerald-500', logo: '/logos/las.png' },
+  LFB: { label: 'LFB', full: 'London Fire Brigade', blurb: 'Fire and rescue recruitment.', accent: 'bg-amber-500', logo: '/logos/lfb.png' },
   CONTROL: { label: 'Control', full: 'Control Room', blurb: 'Dispatch and control room recruitment.', accent: 'bg-sky-500' },
 };
 const ORDER = ['MET POLICE', 'LAS', 'LFB', 'CONTROL'];
@@ -90,7 +90,12 @@ export default function DivisionsClient({
                 className={`flex-1 min-w-[150px] px-4 py-3 text-left cursor-pointer transition-colors ${on ? 'bg-neutral-900' : 'bg-neutral-950 hover:bg-neutral-900/70'}`}
               >
                 <div className="flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${meta.accent} ${on ? '' : 'opacity-50'}`} />
+                  {meta.logo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={meta.logo} alt="" className={`h-6 w-6 rounded-sm object-cover ${on ? '' : 'opacity-50 grayscale'}`} />
+                  ) : (
+                    <span className={`h-2 w-2 rounded-full ${meta.accent} ${on ? '' : 'opacity-50'}`} />
+                  )}
                   <span className={`text-xs font-semibold uppercase tracking-wider ${on ? 'text-neutral-100' : 'text-neutral-400'}`}>{meta.label}</span>
                   {waiting > 0 && <span className="ml-auto px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-mono font-bold rounded-full">{waiting}</span>}
                 </div>

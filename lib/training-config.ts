@@ -50,6 +50,10 @@ export const LAS_GOLD_ROLE_ID = process.env.DISCORD_LAS_GOLD_COMMAND_ROLE_ID || 
 // (recruitment-opportunities). DISCORD / PORTAL_CIV_APPLICATIONS_CHANNEL_ID in Vercel overrides it.
 export const CIV_APPLICATIONS_CHANNEL_ID = process.env.PORTAL_CIV_APPLICATIONS_CHANNEL_ID || '1578530702687866890';
 
+// London Ambulance Service (LAS) recruitment: the LAS application status message lives here.
+// PORTAL_LAS_APPLICATIONS_CHANNEL_ID in Vercel overrides it.
+export const LAS_APPLICATIONS_CHANNEL_ID = process.env.PORTAL_LAS_APPLICATIONS_CHANNEL_ID || '1583510358646194468';
+
 // Voice channel people wait in before a training starts.
 export const TRAINING_VC_ID = process.env.DISCORD_TRAINING_VC_ID || '1497557910283223266';
 
