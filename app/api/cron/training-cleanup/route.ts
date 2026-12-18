@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cleanupTrainings, londonHour } from '@/lib/training-cleanup';
+import { clearFinishedPatrolPosts } from '@/lib/patrol-cleanup';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,14 @@ export async function GET(req: Request) {
   }
 
   try {
-    return NextResponse.json({ ok: true, ...(await cleanupTrainings({ dryRun: dry })) });
+    const trainings = await cleanupTrainings({ dryRun: dry });
+    // Patrol posts used to be cleared by the old /api/trainings/cleanup route; keep doing it here.
+    const patrols = dry ? null : await clearFinishedPatrolPosts();
+    return NextResponse.json({
+      ok: true,
+      ...trainings,
+      ...(patrols ? { patrolPosts: patrols.patrols, patrolsFailed: patrols.failed } : {}),
+    });
   } catch (err) {
     console.error('Training cleanup failed:', err);
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : 'Cleanup failed' }, { status: 500 });
