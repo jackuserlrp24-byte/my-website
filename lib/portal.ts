@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getDiscordSession } from '@/lib/discord-session';
 import { getGuildMember } from '@/lib/discord-member';
 import { isDeptTrainerRoles, trainerDepartments, type TrainingDepartment } from '@/lib/training-departments';
-import { BRONZE_ROLE_ID, DEV_ROLE_ID, GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, hasCommandAccess, hasRoleId, isTrainerRoles } from '@/lib/training-config';
+import { BRONZE_ROLE_ID, DEV_ROLE_ID, FULL_ACCESS_ROLE_IDS, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, hasCommandAccess, hasRoleId, isTrainerRoles } from '@/lib/training-config';
 
 export const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -16,7 +16,7 @@ const MASTER_ROLE_ID = '1497557905275224149';
 const MANAGEMENT_ROLE_ALT = '1497557905275224148';
 
 /** Management + Ownership: full access, and they can log in with no whitelist / RP account. */
-export const MANAGEMENT_ROLE_IDS = [MASTER_ROLE_ID, MANAGEMENT_ROLE_ALT, ...OWNERSHIP_ROLE_IDS];
+export const MANAGEMENT_ROLE_IDS = [MASTER_ROLE_ID, MANAGEMENT_ROLE_ALT, ...OWNERSHIP_ROLE_IDS, ...FULL_ACCESS_ROLE_IDS];
 
 /** Founder + developer roles: the only people who can open the Developer panel and who bypass maintenance mode. */
 export const DEVELOPER_ROLE_IDS = Array.from(
@@ -52,11 +52,12 @@ export const WHITELISTED_ROLES = [
 export const canStaffRoles = (roles: string[]) =>
   hasRoleId(roles, STAFF_ROLE_ID) ||
   DEVELOPER_ROLE_IDS.some((r) => roles.includes(r)) || // founder + developer roles (includes DISCORD_DEVELOPER_ROLE_ID)
-  OWNERSHIP_ROLE_IDS.some((r) => roles.includes(r));
+  OWNERSHIP_ROLE_IDS.some((r) => roles.includes(r)) ||
+  FULL_ACCESS_ROLE_IDS.some((r) => roles.includes(r));
 
-/** Silver + Gold command (or management) approve / deny role requests. */
+/** Silver + Gold command, LAS Gold Command (or management) approve / deny role requests. */
 export const canReviewRoleRequests = (roles: string[]) =>
-  hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, SILVER_ROLE_ID) || MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r));
+  hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, LAS_GOLD_ROLE_ID) || hasRoleId(roles, SILVER_ROLE_ID) || MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r));
 
 /**
  * Developer-only / staff-only accounts: people whose ONLY way into the portal is the Developer role or the Staff role.
@@ -137,11 +138,12 @@ async function loadPortalUser(): Promise<PortalUser | null> {
         isManagement ||
         isTrainerRoles(roles) ||
         hasRoleId(roles, GOLD_ROLE_ID) ||
+        hasRoleId(roles, LAS_GOLD_ROLE_ID) ||
         hasRoleId(roles, SILVER_ROLE_ID) ||
         hasRoleId(roles, BRONZE_ROLE_ID),
       canReviewRoleRequests: canReviewRoleRequests(roles),
       canStaff: canStaffRoles(roles),
-      canSwapHost: isManagement || hasRoleId(roles, GOLD_ROLE_ID),
+      canSwapHost: isManagement || hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, LAS_GOLD_ROLE_ID),
       canModerate: isManagement || hasRoleId(roles, GOLD_ROLE_ID),
       canViewApplications:
         isManagement || hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, SILVER_ROLE_ID),

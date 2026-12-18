@@ -3,11 +3,12 @@
 import { useState, useTransition } from 'react';
 import LocalTime from '@/app/components/LocalTime';
 import type { ActionResult, Division, DivisionApplication } from '@/lib/portal-types';
-import { decideApplication, setDivisionDeadline, setDivisionLink, setDivisionStatus } from './actions';
+import { addDivision, decideApplication, removeDivision, setDivisionDeadline, setDivisionLink, setDivisionStatus } from './actions';
 import { formatCloseDate } from '@/lib/london-time';
 
 interface Props {
   user: { name: string; isManagement: boolean; isCommand: boolean; canViewApplications: boolean };
+  manageDepts: string[]; // departments this person can open / close, add applications to and review
   divisions: Division[];
   myApplications: DivisionApplication[];
   pendingApplications: DivisionApplication[];
@@ -29,6 +30,7 @@ const serviceOf = (d: string) => SERVICES[d] ?? { label: d, full: d, blurb: '', 
 
 export default function DivisionsClient({
   user,
+  manageDepts,
   divisions,
   myApplications,
   pendingApplications,
@@ -50,7 +52,7 @@ export default function DivisionsClient({
     });
   }
 
-  const canEditLinks = user.isCommand || user.isManagement;
+  const [adding, setAdding] = useState(false);
   const found = Array.from(new Set(divisions.map((d) => d.department)));
   const departments = [...ORDER.filter((d) => found.includes(d)), ...found.filter((d) => !ORDER.includes(d))];
   const [tab, setTab] = useState<string>(departments[0] ?? 'MET POLICE');
@@ -58,6 +60,9 @@ export default function DivisionsClient({
   const openCount = divisions.filter((d) => d.status === 'open').length;
   const servicePending = pendingApplications.filter((a) => a.divisions?.department === active);
   const serviceReviewed = reviewedApplications.filter((a) => a.divisions?.department === active);
+  const canManageActive = user.isManagement || manageDepts.includes(active);
+  const canEditLinks = user.isCommand || canManageActive;
+  const canAddHere = ['LAS', 'CONTROL', 'CIV'].includes(active) && canManageActive;
   const hasLegacy = servicePending.length > 0 || serviceReviewed.length > 0;
 
   return (
@@ -179,7 +184,7 @@ export default function DivisionsClient({
                             {editing ? 'Cancel' : d.application_url ? 'Edit link' : 'Add link'}
                           </button>
                         )}
-                        {user.isManagement && (
+                        {canManageActive && (
                           <button
                             disabled={pending}
                             onClick={() => run(() => setDivisionStatus(d.id, isOpen ? 'closed' : 'open'))}
@@ -188,10 +193,21 @@ export default function DivisionsClient({
                             {isOpen ? 'Close' : 'Open'}
                           </button>
                         )}
+                        {canAddHere && (
+                          <button
+                            disabled={pending}
+                            onClick={() => {
+                              if (window.confirm(`Remove ${d.name}?`)) run(() => removeDivision(d.id));
+                            }}
+                            className="px-2.5 py-1 border border-red-900/60 hover:bg-red-950/40 text-red-400 text-[10px] font-mono uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    {isOpen && user.isManagement && (
+                    {isOpen && canManageActive && (
                       <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
                         <span className="text-[10px] font-mono text-neutral-500 uppercase">Closes on</span>
                         <input
@@ -247,6 +263,53 @@ export default function DivisionsClient({
                 );
               })}
           </div>
+
+          {canAddHere && (
+            <div className="bg-neutral-900 border border-neutral-800 p-4">
+              {!adding ? (
+                <button
+                  onClick={() => setAdding(true)}
+                  className="px-4 py-2 bg-[#5865F2] hover:bg-[#4752c4] text-white text-[11px] font-mono font-medium uppercase tracking-wider cursor-pointer"
+                >
+                  + Add application
+                </button>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const form = e.currentTarget;
+                    const fd = new FormData(form);
+                    fd.set('department', active);
+                    run(() => addDivision(fd), () => {
+                      form.reset();
+                      setAdding(false);
+                    });
+                  }}
+                  className="grid grid-cols-1 md:grid-cols-2 gap-3"
+                >
+                  <input name="name" required maxLength={80} placeholder="Application name" className={`${inputClass} select-text`} />
+                  <input name="link" maxLength={500} placeholder="https://docs.google.com/forms/..." className={`${inputClass} select-text`} />
+                  <input name="description" maxLength={300} placeholder="Description (optional)" className={`${inputClass} select-text md:col-span-2`} />
+                  <input name="roleId" maxLength={25} placeholder="Discord role ID given on accept (optional)" className={`${inputClass} select-text`} />
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono text-neutral-500 uppercase">Closes on</span>
+                    <input type="date" name="closesOn" className={`${inputClass} !w-auto select-text`} />
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] font-mono text-neutral-300 uppercase">
+                    <input type="checkbox" name="openNow" defaultChecked /> Open now
+                  </label>
+                  <div className="flex gap-2 md:justify-end">
+                    <button type="button" onClick={() => setAdding(false)} className="px-4 py-2 border border-neutral-700 text-neutral-400 text-[11px] font-mono uppercase cursor-pointer">
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={pending} className="px-4 py-2 bg-[#5865F2] hover:bg-[#4752c4] disabled:opacity-50 text-white text-[11px] font-mono uppercase tracking-wider cursor-pointer">
+                      Add
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -283,7 +346,7 @@ export default function DivisionsClient({
                   {a.availability}
                 </div>
               )}
-              {user.isManagement && (
+              {canManageActive && (
                 <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-neutral-800">
                   <input
                     value={notes[a.id] ?? ''}

@@ -232,7 +232,7 @@ export async function decideApplication(
 }
 
 // Departments whose recruitment can be added to / removed from the command panel by hand.
-const EDITABLE_DEPARTMENTS = ['CIV'];
+const EDITABLE_DEPARTMENTS = ['CIV', 'LAS', 'CONTROL'];
 
 /** Command: add a new application (e.g. "Trained Civilian") to a department's command panel. */
 export async function addDivision(formData: FormData): Promise<ActionResult> {
@@ -240,7 +240,7 @@ export async function addDivision(formData: FormData): Promise<ActionResult> {
   if (!user) return fail('Please log in again.');
 
   const department = field(formData, 'department', 20).toUpperCase();
-  if (!EDITABLE_DEPARTMENTS.includes(department)) return fail('Applications can only be added to the Civilian panel.');
+  if (!EDITABLE_DEPARTMENTS.includes(department)) return fail('Applications can only be added to the LAS, Control or Civilian panels.');
   if (!canManage(user, department)) return fail('You do not have permission to add applications here.');
 
   const name = field(formData, 'name', 80);

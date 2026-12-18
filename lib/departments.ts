@@ -82,3 +82,15 @@ export function canManageLasDepartment(roles: string[], department: string | nul
 /** The civilian command role (optional env) can run CIV recruitment: open / close, links, deadlines, applications, new applications. */
 export const canManageCivDepartment = (roles: string[], department: string | null | undefined) =>
   department === 'CIV' && COMMAND_DEPARTMENTS.civ.commandRoleIds.some((id) => roles.includes(id));
+
+/** Departments (divisions.department values) this person can open / close, add applications to and review. Same rule as the server actions. */
+export function manageableDivisionDepartments(roles: string[], isManagement: boolean): string[] {
+  const all = ['MET POLICE', 'LAS', 'LFB', 'CONTROL', 'CIV'];
+  return all.filter(
+    (d) =>
+      isManagement ||
+      canManageLasDepartment(roles, d) ||
+      canManageCivDepartment(roles, d) ||
+      (GOLD_MANAGED_DEPARTMENTS.includes(d) && !!GOLD_ROLE_ID && roles.includes(GOLD_ROLE_ID))
+  );
+}

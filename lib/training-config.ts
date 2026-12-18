@@ -28,7 +28,9 @@ export const OWNERSHIP_ROLE_IDS = (process.env.DISCORD_OWNERSHIP_ROLE_ID || '')
 
 // Optional extra role (e.g. "Met Police Command") that can see the Command tab. Set DISCORD_MET_COMMAND_ROLE_ID in env.
 export const MET_COMMAND_ROLE_ID = process.env.DISCORD_MET_COMMAND_ROLE_ID || '';
-const COMMAND_MANAGEMENT_ROLE_IDS = ['1497557905275224149', '1497557905275224148', ...OWNERSHIP_ROLE_IDS];
+// Full-access role: everything in the portal, including the Staff Panel (kick / ban / unban / timeout, ban appeals).
+export const FULL_ACCESS_ROLE_IDS = ['1497557905266704443'];
+const COMMAND_MANAGEMENT_ROLE_IDS = ['1497557905275224149', '1497557905275224148', ...OWNERSHIP_ROLE_IDS, ...FULL_ACCESS_ROLE_IDS];
 
 /** Who can see the Command tab and open /dashboard/command: management, Gold/Silver/Bronze command, or the Met Command role. */
 export function hasCommandAccess(roles: string[]): boolean {
