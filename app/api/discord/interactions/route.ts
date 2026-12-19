@@ -121,7 +121,9 @@ async function updatePatrolCard(interaction: any) {
 
   const form = new FormData();
   form.append('payload_json', JSON.stringify(payload));
-  form.append('files[0]', new Blob([png], { type: 'image/png' }), filename);
+  // .slice().buffer copies into a plain ArrayBuffer (a Uint8Array may be backed by a SharedArrayBuffer, which BlobPart rejects)
+  const blob = new Blob([png.slice().buffer], { type: 'image/png' });
+  form.append('files[0]', blob, filename);
 
   const res = await fetch(`${API}/webhooks/${appId}/${token}/messages/@original`, { method: 'PATCH', body: form });
   if (res.status !== 200) {
