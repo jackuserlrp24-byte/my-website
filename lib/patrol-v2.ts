@@ -6,16 +6,15 @@ import { buildPatrolCard, isServerOrganisedPatrol } from '@/lib/patrol-card';
 /**
  * The patrol announcement as a Discord Components V2 message (flag 32768).
  *
- * Discord does NOT allow a Container inside a Container (a Container may only hold action rows, sections,
- * text displays, media galleries, separators and files, max 10 children). So the "boxes" are sibling top-level
- * Containers, stacked in this order:
+ * Discord does NOT allow a Container inside a Container (its component reference calls Container a top-level layout
+ * component; it may only hold action rows, sections, text displays, media galleries, separators and files, max 10
+ * children). Two valid layouts, picked with the PATROL_V2_LAYOUT env var:
  *
- *   Container (accent = state colour)   @everyone / title / description
- *   Container                           Patrol Starts / Ends / Bookings Close
- *   Container                           Booked On (n)
- *   Container                           Not Attending (n)
- *   Container (accent = state colour)   banner (MediaGallery) + footer
- *   ActionRow                           [Book On] [Not Attending] [View Portal]
+ *   "single" (default)  ONE parent Container (accent = state colour) holding, divided by separators:
+ *                       header (@everyone / title / description) | schedule | Booked On | Not Attending | banner + footer
+ *                       then the ActionRow [Book On] [Not Attending] [View Portal] under the card.
+ *   "boxes"             sibling top-level Containers: header (accent), schedule box, Booked On box, Not Attending box,
+ *                       banner + footer (accent), then the ActionRow.
  *
  * A V2 message cannot have `content` or `embeds`, so the @everyone lives in the first TextDisplay and the ping is
  * allowed through `allowed_mentions`. Edits must send allowed_mentions: { parse: [] } so they never re-ping.
@@ -73,39 +72,58 @@ export function buildPatrolV2(p: PatrolV2Input, icons: PatrolIcons) {
   head.push(withIcon(/server/i.test(p.title) ? icons.server : '', `**${p.title || 'Patrol Shift'}**`));
   head.push(withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.'));
 
-  const components = [
-    // Card header (left accent bar = state colour)
-    { type: 17, accent_color: accent, components: [text(head.join('\n'))] },
-    // Box: schedule
-    box(
-      [
-        `**Patrol Starts:** ${when(start)}`,
-        `**Patrol Ends:** ${when(end)}`,
-        `**Bookings Close:** ${when(close || minusMinutes(start ?? '', 30))}`,
-      ].join('\n'),
-    ),
-    // Boxes: rosters
-    box(rosterText('Booked On', icons.booked, attending, 'No one booked on yet.')),
-    box(rosterText('Not Attending', icons.absent, unattending, 'No one marked absent.')),
-    // Banner + footer
-    {
-      type: 17,
-      accent_color: accent,
-      components: [
-        ...(banner ? [{ type: 12, items: [{ media: { url: banner } }] }] : []),
-        text(`-# CO Central Operations Portal • <t:${unix}:f>`),
-      ],
-    },
-    // Buttons under the card
-    {
-      type: 1,
-      components: [
-        { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on' },
-        { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending' },
-        { type: 2, style: 5, label: 'View Portal', url: PATROL_PORTAL_URL },
-      ],
-    },
-  ];
+  const headText = head.join('\n');
+  const scheduleText = [
+    `**Patrol Starts:** ${when(start)}`,
+    `**Patrol Ends:** ${when(end)}`,
+    `**Bookings Close:** ${when(close || minusMinutes(start ?? '', 30))}`,
+  ].join('\n');
+  const bookedText = rosterText('Booked On', icons.booked, attending, 'No one booked on yet.');
+  const absentText = rosterText('Not Attending', icons.absent, unattending, 'No one marked absent.');
+  const bannerItem = banner ? [{ type: 12, items: [{ media: { url: banner } }] }] : [];
+  const footer = text(`-# CO Central Operations Portal • <t:${unix}:f>`);
+
+  const buttons = {
+    type: 1,
+    components: [
+      { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on' },
+      { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending' },
+      { type: 2, style: 5, label: 'View Portal', url: PATROL_PORTAL_URL },
+    ],
+  };
+
+  const layout = (process.env.PATROL_V2_LAYOUT ?? 'single').toLowerCase() === 'boxes' ? 'boxes' : 'single';
+  const divider = { type: 14, divider: true, spacing: 1 }; // Separator
+
+  const components =
+    layout === 'boxes'
+      ? [
+          { type: 17, accent_color: accent, components: [text(headText)] },
+          box(scheduleText),
+          box(bookedText),
+          box(absentText),
+          { type: 17, accent_color: accent, components: [...bannerItem, footer] },
+          buttons,
+        ]
+      : [
+          {
+            type: 17,
+            accent_color: accent,
+            // 9 children at most (limit is 10)
+            components: [
+              text(headText),
+              divider,
+              text(scheduleText),
+              divider,
+              text(bookedText),
+              divider,
+              text(absentText),
+              ...bannerItem,
+              footer,
+            ],
+          },
+          buttons,
+        ];
 
   return { flags: IS_COMPONENTS_V2, components };
 }
