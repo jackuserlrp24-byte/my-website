@@ -4,7 +4,8 @@ import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 import { daysBetween, isRealDate, londonToday, prettyDate, weekdayInText, weekdayOf } from '@/lib/london-time';
 import { parsePatrolDate } from '@/lib/patrol-cleanup';
 import { buildTimeString } from '@/lib/patrol-embed';
-import { buildPatrolCard } from '@/lib/patrol-card';
+import { randomPatrolBanner } from '@/lib/patrol-banners';
+import { buildPatrolCard, patrolCardForm } from '@/lib/patrol-card';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
@@ -35,7 +36,9 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   const startTime = formData.get('startTime') as string;
   const endTime = formData.get('endTime') as string;
   const description = formData.get('description') as string;
-  const imageUrl = formData.get('imageUrl') as string;
+  // No image given: pick one of the built-in banners at random. It is saved as 'banner:N' in image_url below, so every
+  // later re-render of this patrol (Book On / Not Attending) shows the same one.
+  const imageUrl = (formData.get('imageUrl') as string)?.trim() || randomPatrolBanner();
 
   if (!title) return { ok: false, message: 'Give the patrol a title.' };
 
@@ -74,13 +77,9 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     }
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
-      headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-      // Components V2: no `content` / `embeds` allowed, so @everyone (or the test notice) is inside the card itself.
-      body: JSON.stringify({
-        flags: card.flags,
-        components: card.components,
-        allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
-      })
+      // multipart: the card is a PNG attachment, the buttons are a normal ActionRow. fetch sets the boundary header.
+      headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}` },
+      body: patrolCardForm(card, { allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] } }),
     });
     if (res.ok) {
       const msgData = await res.json();
