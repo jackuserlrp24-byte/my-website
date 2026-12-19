@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { buildPatrolCard } from '@/lib/patrol-card';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -18,79 +19,42 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Missing parameters' }, { status: 400 });
     }
 
-    const { attending, unattending } = attendance;
+    const attending: string[] = attendance.attending ?? [];
+    const unattending: string[] = attendance.unattending ?? [];
 
     await supabase
       .from('patrols')
       .update({ attending, unattending })
       .eq('id', patrolId);
 
-    const { data: patrolRecord } = await supabase
+    const { data: patrol } = await supabase
       .from('patrols')
-      .select('discord_message_id')
+      .select('discord_message_id, title, date, time, description, image_url')
       .eq('id', patrolId)
       .maybeSingle();
 
-    if (patrolRecord?.discord_message_id && DISCORD_BOT_TOKEN) {
-      const bookedOnList = attending.length > 0 ? attending.map((n: string) => `• ${n}`).join('\n') : 'No personnel booked on yet.';
-      const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `• ${n}`).join('\n') : 'No personnel marked absent.';
-
-      const msgRes = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${patrolRecord.discord_message_id}`, {
-        headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}` }
+    if (patrol?.discord_message_id && DISCORD_BOT_TOKEN) {
+      // The patrol post is a Components V2 card (not an embed), so rebuild the whole card from the saved patrol and
+      // PATCH it with the same flags. allowed_mentions stops the @everyone inside the card from pinging again.
+      const isTest = /^\[test\]/i.test(patrol.title ?? '');
+      const card = await buildPatrolCard({
+        title: patrol.title ?? '',
+        date: patrol.date ?? '',
+        time: patrol.time ?? '',
+        description: patrol.description,
+        imageUrl: patrol.image_url,
+        attending,
+        unattending,
+        mentionEveryone: !isTest,
+        isTest,
       });
 
-      if (msgRes.ok) {
-        const msgData = await msgRes.json();
-        const embed = msgData.embeds[0] || {};
-
-        if (embed.fields) {
-          embed.fields = embed.fields.map((field: { name: string; value: string; inline?: boolean }) => {
-            if (field.name.startsWith('Booked On')) {
-              return { name: `Booked On (${attending.length})`, value: bookedOnList, inline: true };
-            }
-            if (field.name.startsWith('Not Attending')) {
-              return { name: `Not Attending (${unattending.length})`, value: notAttendingList, inline: true };
-            }
-            return field;
-          });
-        }
-
-        const portalLink = 'https://www.centraloperationsportal.com/dashboard/patrols';
-        const components = [
-          {
-            type: 1,
-            components: [
-              {
-                type: 2,
-                style: 3,
-                label: 'Book On',
-                custom_id: 'patrol_book_on'
-              },
-              {
-                type: 2,
-                style: 4,
-                label: 'Not Attending',
-                custom_id: 'patrol_not_attending'
-              },
-              {
-                type: 2,
-                style: 5,
-                label: 'View Portal',
-                url: portalLink
-              }
-            ]
-          }
-        ];
-
-        await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${patrolRecord.discord_message_id}`, {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bot ${DISCORD_BOT_TOKEN}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ embeds: [embed], components })
-        });
-      }
+      const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${patrol.discord_message_id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flags: card.flags, components: card.components, allowed_mentions: { parse: [] } }),
+      });
+      if (!res.ok) console.error('Patrol card update failed:', res.status, await res.text().catch(() => ''));
     }
 
     return NextResponse.json({ success: true });
