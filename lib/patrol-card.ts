@@ -68,15 +68,12 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
   const when = (t?: string) => (t && t !== 'TBD' ? `${day} ${t}` : 'TBD');
   const banner = resolveBannerUrl(p.imageUrl); // 'banner:N' -> the site's own /patrol-banners/N.jpg
 
-  // @everyone sits INSIDE the card (first line, above the title) for Server - Organised Patrol posts. Text in an embed
-  // shows as a mention but never notifies anyone, so the real ping is sent separately (see postPatrol).
-  const inside = !p.isTest && !!p.mentionEveryone && isServerOrganisedPatrol(p.title);
-  const titleLine = withIcon(/server/i.test(p.title) ? icons.server : '', `**${p.title || 'Patrol Shift'}**`);
-  const descLine = withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.');
+  // No @everyone in the card. The real ping is sent as its own message right before the card is posted (see postPatrol).
+  const pings = !p.isTest && !!p.mentionEveryone && isServerOrganisedPatrol(p.title);
 
   const embed: Record<string, unknown> = {
-    ...(inside ? {} : { title: withIcon(/server/i.test(p.title) ? icons.server : '', p.title || 'Patrol Shift') }),
-    description: inside ? `@everyone\n${titleLine}\n${descLine}` : descLine,
+    title: withIcon(/server/i.test(p.title) ? icons.server : '', p.title || 'Patrol Shift'),
+    description: withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.'),
     color: PATROL_STATE_COLORS.open, // always green
     fields: [
       { name: 'Patrol Starts', value: fence(when(start)), inline: true },
@@ -90,12 +87,12 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
   };
   if (banner) embed.image = { url: banner };
 
-  // `content` is only the test notice now; the @everyone lives in the embed.
+  // `content` is only the test notice.
   const content = p.isTest ? '**Please do not react to this** - this is a test patrol.' : undefined;
 
   return {
-    /** True when this post should notify @everyone (the caller sends the actual ping). */
-    pingEveryone: inside,
+    /** True when this post should notify @everyone (the caller sends the ping message first). */
+    pingEveryone: pings,
     ...(content ? { content } : {}),
     embeds: [embed],
     components: [

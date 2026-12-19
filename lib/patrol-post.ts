@@ -77,27 +77,27 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
       console.error('Could not clear the patrol channel:', e);
       clearNote = ' Could not clear the old messages.';
     }
+    // Real Server - Organised Patrol: ping first (a bare @everyone message), delete it, then post the card right away.
+    // Set PATROL_PING=off to skip the ping.
+    if (card.pingEveryone && (process.env.PATROL_PING ?? 'on').toLowerCase() !== 'off') {
+      const pingId = await postMessage(TARGET_CHANNEL_ID, { content: '@everyone', allowed_mentions: { parse: ['everyone'] } });
+      if (pingId) await deleteMessage(TARGET_CHANNEL_ID, pingId);
+    }
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-      // A normal embed message: @everyone (Server - Organised Patrol only) or the test notice in `content`, the card in
-      // `embeds`, buttons in `components`.
+      // A normal embed message: the test notice (test patrols only) in `content`, the card in `embeds`, buttons in
+      // `components`. No @everyone here: it was sent as the separate ping message above.
       body: JSON.stringify({
         ...(card.content ? { content: card.content } : {}),
         embeds: card.embeds,
         components: card.components,
-        allowed_mentions: { parse: [] }, // embed text never pings
+        allowed_mentions: { parse: [] },
       })
     });
     if (res.ok) {
       const msgData = await res.json();
       discordMessageId = msgData.id;
-      // The @everyone inside the embed is display only. To actually notify people, send a bare @everyone and delete it
-      // straight away (nothing is left in the channel). Set PATROL_PING=off to skip it.
-      if (card.pingEveryone && (process.env.PATROL_PING ?? 'on').toLowerCase() !== 'off') {
-        const pingId = await postMessage(TARGET_CHANNEL_ID, { content: '@everyone', allowed_mentions: { parse: ['everyone'] } });
-        if (pingId) await deleteMessage(TARGET_CHANNEL_ID, pingId);
-      }
     } else {
       console.error('Patrol post failed:', res.status, await res.text().catch(() => ''));
     }
