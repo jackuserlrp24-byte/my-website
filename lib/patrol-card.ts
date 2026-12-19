@@ -21,9 +21,9 @@ import { resolveBannerUrl } from '@/lib/patrol-banners';
 export const IS_EPHEMERAL = 1 << 6;
 
 export const PATROL_STATE_COLORS = {
-  open: 0x23a55a, // green: the side bar is always green (what the channel post shows, booked or not)
-  booked: 0x23a55a, // booked on (green)
-  notAttending: 0xda373c, // not attending (red)
+  open: 0x23a55a, // all three states are the same green, so the side bar never changes colour
+  booked: 0x23a55a,
+  notAttending: 0x23a55a,
 } as const;
 export type PatrolCardState = keyof typeof PATROL_STATE_COLORS;
 

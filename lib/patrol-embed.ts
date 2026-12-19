@@ -18,9 +18,9 @@ import { getPatrolIcons, withIcon, type PatrolIcons } from '@/lib/patrol-icons';
 /** Bar colour. A Discord message is the same for everyone, so the channel post uses `open`; use the other two for
  *  the private (ephemeral / DM) confirmation shown to the person who pressed the button. */
 export const PATROL_COLORS = {
-  open: 0x4e5058, // state 1: not booked on (grey)
-  booked: 0x57f287, // state 2: booked on (green)
-  notAttending: 0xed4245, // state 3: not attending (red)
+  open: 0x23a55a, // all three states are the same green, so the side bar never changes colour
+  booked: 0x23a55a,
+  notAttending: 0x23a55a,
 } as const;
 export type PatrolViewState = keyof typeof PATROL_COLORS;
 /** The side bar of the patrol card in the channel: always green, whatever the state. */
