@@ -65,14 +65,11 @@ const EPHEMERAL = 64;
 
 async function tellUser(appId: string, token: string, content: string) {
   try {
-    const res = await fetch(`${API}/webhooks/${appId}/${token}`, {
+    await fetch(`${API}/webhooks/${appId}/${token}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content, flags: EPHEMERAL, allowed_mentions: { parse: [] } }),
     });
-    if (!res.ok) {
-      console.error('Ephemeral follow-up failed:', res.status, await res.text().catch(() => ''));
-    }
   } catch (e) {
     console.error('Ephemeral follow-up error:', e);
   }
@@ -83,13 +80,9 @@ async function updatePatrolCard(interaction: any) {
   const token: string = interaction.token;
   try {
     await doUpdate(interaction, appId, token);
-  } catch (e) {
+  } catch (e: any) {
     console.error('Patrol button update crashed:', e);
-    await tellUser(
-      appId,
-      token,
-      'Something went wrong updating the patrol card, so your booking was **not** saved. Please try again.'
-    );
+    await tellUser(appId, token, `Error updating patrol: ${e?.message ?? String(e)}`);
   }
 }
 
@@ -99,17 +92,15 @@ async function doUpdate(interaction: any, appId: string, token: string) {
   const customId: string = interaction.data.custom_id;
 
   const userId: string | undefined = interaction.member?.user?.id ?? interaction.user?.id;
-  const label = pickDisplayName(interaction.member ?? { user: interaction.user });
+  const label =
+    pickDisplayName(interaction.member ?? { user: interaction.user }) ||
+    interaction.member?.nick ||
+    interaction.member?.user?.global_name ||
+    interaction.member?.user?.username ||
+    interaction.user?.username;
+
   if (!userId || !label) {
-    console.error('Patrol button: could not work out who clicked', {
-      userId,
-      hasMember: !!interaction.member,
-    });
-    await tellUser(
-      appId,
-      token,
-      "I couldn't work out who you are from Discord, so nothing was changed. Please try again, or book on through the portal."
-    );
+    await tellUser(appId, token, "Could not detect your Discord name.");
     return;
   }
   const mine = (entry: string) => entry === label;
@@ -120,27 +111,16 @@ async function doUpdate(interaction: any, appId: string, token: string) {
     .eq('discord_message_id', messageId)
     .maybeSingle();
 
-  if (error) {
-    console.error('Patrol lookup failed:', error.message);
-    await tellUser(
-      appId,
-      token,
-      'I could not load this patrol from the database, so nothing was changed. Please try again in a moment.'
-    );
-    return;
-  }
-  if (!patrol) {
-    console.error(`Patrol lookup: no patrol with discord_message_id ${messageId}`);
-    await tellUser(
-      appId,
-      token,
-      "This patrol message isn't linked to a patrol in the portal database (it may have been deleted or re-posted), so nothing was changed."
-    );
+  if (error || !patrol) {
+    await tellUser(appId, token, `Patrol not found in DB (msg: ${messageId}, err: ${error?.message ?? 'none'}).`);
     return;
   }
 
-  const attending: string[] = (patrol.attending ?? []).filter((e: string) => !mine(e));
-  const unattending: string[] = (patrol.unattending ?? []).filter((e: string) => !mine(e));
+  const currentAttending = Array.isArray(patrol.attending) ? patrol.attending : [];
+  const currentUnattending = Array.isArray(patrol.unattending) ? patrol.unattending : [];
+
+  const attending: string[] = currentAttending.filter((e: string) => !mine(e));
+  const unattending: string[] = currentUnattending.filter((e: string) => !mine(e));
   if (customId === 'patrol_book_on') attending.push(label);
   else if (customId === 'patrol_not_attending') unattending.push(label);
   else return;
@@ -153,23 +133,19 @@ async function doUpdate(interaction: any, appId: string, token: string) {
     .maybeSingle();
 
   if (upErr || !saved) {
-    console.error('Patrol attendance update failed:', upErr?.message ?? 'no row returned');
-    await tellUser(
-      appId,
-      token,
-      'I could not save your response, so the patrol card was **not** changed. Please try again.'
-    );
+    await tellUser(appId, token, `DB save failed: ${upErr?.message ?? 'no row returned'}`);
     return;
   }
 
   const roster = {
-    attending: (saved.attending ?? []) as string[],
-    unattending: (saved.unattending ?? []) as string[],
+    attending: Array.isArray(saved.attending) ? (saved.attending as string[]) : attending,
+    unattending: Array.isArray(saved.unattending) ? (saved.unattending as string[]) : unattending,
   };
 
   const patchUrl = `${API}/webhooks/${appId}/${token}/messages/@original`;
   const isTest = /^\[test\]/i.test(patrol.title ?? '');
-  const isV2 = (messageFlags & IS_COMPONENTS_V2) === IS_COMPONENTS_V2;
+  const hasV2Container = Array.isArray(interaction.message?.components) && interaction.message.components.some((c: any) => c.type === 17);
+  const isV2 = ((messageFlags & IS_COMPONENTS_V2) === IS_COMPONENTS_V2) || hasV2Container;
 
   let patchBody: Record<string, unknown>;
   if (isV2) {
@@ -214,16 +190,8 @@ async function doUpdate(interaction: any, appId: string, token: string) {
   });
 
   if (res.status !== 200) {
-    console.error(
-      'Discord rejected patrol PATCH:',
-      res.status,
-      await res.text().catch(() => '<unreadable body>')
-    );
-    await tellUser(
-      appId,
-      token,
-      'Your response was saved, but Discord would not update the card. Staff can see it in the portal.'
-    );
+    const errText = await res.text().catch(() => '');
+    await tellUser(appId, token, `Discord PATCH failed (${res.status}): ${errText.slice(0, 180)}`);
   }
 }
 
