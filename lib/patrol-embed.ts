@@ -23,10 +23,12 @@ export const PATROL_COLORS = {
   notAttending: 0xed4245, // state 3: not attending (red)
 } as const;
 export type PatrolViewState = keyof typeof PATROL_COLORS;
+/** The side bar of the patrol card in the channel: always green, whatever the state. */
+export const PATROL_CARD_COLOR = 0x23a55a;
 
 export const PATROL_PORTAL_URL = 'https://www.centraloperationsportal.com/dashboard/patrols';
 // Logo next to the footer text. Defaults to public/patrol-icons/logo.png; override with PATROL_FOOTER_ICON_URL.
-const FOOTER_ICON = process.env.PATROL_FOOTER_ICON_URL || 'https://www.centraloperationsportal.com/patrol-icons/logo.png';
+const FOOTER_ICON = process.env.PATROL_FOOTER_ICON_URL || 'https://www.centraloperationsportal.com/patrol-icons/logo.png?v=3';
 
 export interface PatrolEmbedInput {
   title: string;
@@ -115,7 +117,7 @@ export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
   const embed: Record<string, unknown> = {
     title: withIcon(/server/i.test(p.title) ? icons.server : '', p.title || 'Patrol Shift'),
     description: withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.'),
-    color: PATROL_COLORS[p.state ?? 'open'],
+    color: PATROL_CARD_COLOR,
     fields: [
       field('Patrol Starts', '', when(start)),
       field('Patrol Ends', '', when(end)),

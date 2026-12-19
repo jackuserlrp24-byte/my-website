@@ -39,7 +39,7 @@ export interface PatrolCardInput extends PatrolEmbedInput {
 }
 
 const MAX_NAMES = 20; // per roster box; the rest become "…and N more" (a field value is limited to 1024 characters)
-const FOOTER_ICON = process.env.PATROL_FOOTER_ICON_URL || 'https://www.centraloperationsportal.com/patrol-icons/logo.png';
+const FOOTER_ICON = process.env.PATROL_FOOTER_ICON_URL || 'https://www.centraloperationsportal.com/patrol-icons/logo.png?v=3';
 
 // The dark "box" around each field is a code block. PATROL_BOXES=off gives plain text instead (no ``` at all).
 const BOXES = (process.env.PATROL_BOXES ?? 'on').toLowerCase() !== 'off';
@@ -77,7 +77,7 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
   const embed: Record<string, unknown> = {
     ...(inside ? {} : { title: withIcon(/server/i.test(p.title) ? icons.server : '', p.title || 'Patrol Shift') }),
     description: inside ? `@everyone\n${titleLine}\n${descLine}` : descLine,
-    color: PATROL_STATE_COLORS[p.state ?? 'open'],
+    color: PATROL_STATE_COLORS.open, // always green
     fields: [
       { name: 'Patrol Starts', value: fence(when(start)), inline: true },
       { name: 'Patrol Ends', value: fence(when(end)), inline: true },
