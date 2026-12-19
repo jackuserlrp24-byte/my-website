@@ -14,9 +14,9 @@ export function randomPatrolBanner(): string {
   return `${BANNER_PREFIX}${Math.floor(Math.random() * PATROL_BANNERS_B64.length)}`;
 }
 
-/** The embedded banner for a stored 'banner:N' value, or null if it is not one (e.g. a normal URL). */
-export function embeddedBanner(value?: string | null): Buffer | null {
+/** The embedded banner (as a data: URI) for a stored 'banner:N' value, or null if it is not one (e.g. a normal URL). */
+export function embeddedBanner(value?: string | null): string | null {
   if (!value?.startsWith(BANNER_PREFIX)) return null;
   const b64 = PATROL_BANNERS_B64[Number(value.slice(BANNER_PREFIX.length))];
-  return b64 ? Buffer.from(b64, 'base64') : null;
+  return b64 ? `data:image/jpeg;base64,${b64}` : null;
 }

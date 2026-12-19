@@ -3,7 +3,7 @@ import { getPatrolIcons, type PatrolIcons } from '@/lib/patrol-icons';
 import { renderPatrolCard, type PatrolImageState } from '@/lib/patrol-image';
 
 /**
- * The patrol announcement as a rendered PNG (see patrol-image.ts) + a normal Discord ActionRow underneath:
+ * The patrol announcement as a rendered PNG (see patrol-image.tsx, rendered with next/og so it runs on Cloudflare Workers) + a normal Discord ActionRow underneath:
  *
  *   [ @everyone ]  (message content, so the ping really fires - Discord never pings from an image)
  *   patrol.png     (2x retina attachment: header, 3-col times grid, 2-col rosters grid, footer)
