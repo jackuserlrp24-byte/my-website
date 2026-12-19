@@ -52,8 +52,11 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   const wrote = weekdayInText(rawDate);
   const dayFix = wrote && wrote !== weekdayOf(iso) ? ` (You wrote ${wrote}, but that date is a ${weekdayOf(iso)} - it was posted as ${weekdayOf(iso)}.)` : '';
 
-  const countRes = await supabaseAdmin.from('patrols').select('id', { count: 'exact', head: true });
-  const nextNum = (countRes.count || 0) + 1;
+  // Next number = highest existing PAT-### + 1. (Not a row count: old patrols are deleted when a new one is posted,
+  // so counting rows would hand out the same id twice.)
+  const idRes = await supabaseAdmin.from('patrols').select('id');
+  const highest = (idRes.data ?? []).reduce((max, r: { id: string }) => Math.max(max, Number(/^PAT-(\d+)$/.exec(r.id)?.[1] ?? 0)), 0);
+  const nextNum = highest + 1;
   const patrolId = `PAT-${nextNum < 10 ? `00${nextNum}` : nextNum < 100 ? `0${nextNum}` : nextNum}`;
 
   const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
@@ -118,12 +121,25 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     return { ok: false, message: 'Could not save the patrol. Try again.' };
   }
 
+  // The new patrol is saved, so the old ones can go from the portal too (their Discord messages and reminders were
+  // already removed above). Set PATROL_DELETE_OLD=off to keep old patrols in the portal.
+  let removedNote = '';
+  if ((process.env.PATROL_DELETE_OLD ?? 'on').toLowerCase() !== 'off') {
+    const { data: removed, error: delErr } = await supabaseAdmin.from('patrols').delete().neq('id', patrolId).select('id');
+    if (delErr) {
+      console.error('Could not delete old patrols from the portal:', delErr.message);
+      removedNote = ' Could not remove the old patrols from the portal.';
+    } else if (removed?.length) {
+      removedNote = ` Removed ${removed.length} old patrol${removed.length === 1 ? '' : 's'} from the portal.`;
+    }
+  }
+
   revalidatePath('/staff');
   revalidatePath('/staff/patrols');
   revalidatePath('/dashboard/patrols');
   return {
     ok: true,
-    message: (discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.${clearNote}` : `${patrolId} saved, but it could not be posted to Discord.`) + dayFix,
+    message: (discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.${clearNote}${removedNote}` : `${patrolId} saved, but it could not be posted to Discord.`) + dayFix,
   };
 }
 
