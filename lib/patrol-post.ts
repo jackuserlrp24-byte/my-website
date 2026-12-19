@@ -1,6 +1,9 @@
 import { revalidatePath } from 'next/cache';
 import { supabaseAdmin } from '@/lib/portal';
 import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
+import { daysBetween, isRealDate, londonToday, prettyDate, weekdayInText, weekdayOf } from '@/lib/london-time';
+import { parsePatrolDate } from '@/lib/patrol-cleanup';
+import { buildPatrolMessage, buildTimeString } from '@/lib/patrol-embed';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
@@ -27,7 +30,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   const isTest = formData.get('test') === 'on'; // test patrol: no @everyone ping, nobody is notified
   const rawTitle = formData.get('title') as string;
   const title = isTest && rawTitle && !/^\[test\]/i.test(rawTitle) ? `[TEST] ${rawTitle}` : rawTitle;
-  const date = formData.get('date') as string;
+  const rawDate = String(formData.get('date') ?? '');
   const startTime = formData.get('startTime') as string;
   const endTime = formData.get('endTime') as string;
   const description = formData.get('description') as string;
@@ -35,61 +38,24 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   if (!title) return { ok: false, message: 'Give the patrol a title.' };
 
+  // The date is typed in by hand ("Monday 12 December"). Work out the real calendar date, refuse days that
+  // have already gone, and if the weekday they wrote does not match the date, fix the weekday to the right one.
+  const iso = parsePatrolDate(rawDate, new Date());
+  if (!iso || !isRealDate(iso)) return { ok: false, message: `Could not read the date "${rawDate}". Write it like "Saturday, 2 January".` };
+  if (daysBetween(londonToday(), iso) < 0) {
+    return { ok: false, message: `${prettyDate(iso)} has already passed - pick today or a day in the future.` };
+  }
+  const date = prettyDate(iso); // always the right weekday for that date
+  const wrote = weekdayInText(rawDate);
+  const dayFix = wrote && wrote !== weekdayOf(iso) ? ` (You wrote ${wrote}, but that date is a ${weekdayOf(iso)} - it was posted as ${weekdayOf(iso)}.)` : '';
+
   const countRes = await supabaseAdmin.from('patrols').select('id', { count: 'exact', head: true });
   const nextNum = (countRes.count || 0) + 1;
   const patrolId = `PAT-${nextNum < 10 ? `00${nextNum}` : nextNum < 100 ? `0${nextNum}` : nextNum}`;
 
-  const timeString = `${startTime || 'TBD'}\n${endTime || 'TBD'}`;
-  const portalLink = 'https://www.centraloperationsportal.com/dashboard/patrols';
-
-  const embed: any = {
-    title: title || 'Patrol Shift',
-    description: description || 'No additional details provided.',
-    color: 5793266,
-    fields: [
-      { name: 'Shift ID', value: patrolId, inline: true },
-      { name: 'Date', value: date || 'TBD', inline: true },
-      { name: 'Time', value: timeString, inline: true },
-      { name: 'Status', value: 'UPCOMING', inline: false },
-      { name: 'Booked On (0)', value: 'No personnel booked on yet.', inline: true },
-      { name: 'Not Attending (0)', value: 'No personnel marked absent.', inline: true }
-    ],
-    footer: {
-      text: 'Central Operations Portal'
-    },
-    timestamp: new Date().toISOString()
-  };
-
-  // Attach banner image to Discord embed if provided
-  if (imageUrl) {
-    embed.image = { url: imageUrl };
-  }
-
-  const components = [
-    {
-      type: 1,
-      components: [
-        {
-          type: 2,
-          style: 3,
-          label: 'Book On',
-          custom_id: 'patrol_book_on'
-        },
-        {
-          type: 2,
-          style: 4,
-          label: 'Not Attending',
-          custom_id: 'patrol_not_attending'
-        },
-        {
-          type: 2,
-          style: 5,
-          label: 'View Portal',
-          url: portalLink
-        }
-      ]
-    }
-  ];
+  const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
+  const timeString = buildTimeString(startTime, endTime, closeTime);
+  const message = buildPatrolMessage({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [] });
 
   let discordMessageId = null;
   let clearNote = '';
@@ -110,8 +76,8 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...(isTest ? { allowed_mentions: { parse: [] } } : { content: '@everyone' }),
-        embeds: [embed],
-        components
+        embeds: message.embeds,
+        components: message.components
       })
     });
     if (res.ok) {
@@ -143,7 +109,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   revalidatePath('/dashboard/patrols');
   return {
     ok: true,
-    message: discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.${clearNote}` : `${patrolId} saved, but it could not be posted to Discord.`,
+    message: (discordMessageId ? `${patrolId} ${isTest ? 'test patrol posted (no ping)' : 'posted'} to Discord and the portal.${clearNote}` : `${patrolId} saved, but it could not be posted to Discord.`) + dayFix,
   };
 }
 

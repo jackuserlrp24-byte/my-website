@@ -58,13 +58,29 @@ export function setSessionCookie(res: NextResponse, value: object) {
   res.cookies.delete(LEGACY_SESSION_COOKIE); // drop the old forgeable cookie
 }
 
-/** Log out: expire the session cookie (both the shared-domain one and any host-only one) and the old legacy cookie. */
+/**
+ * Log out: expire the session cookie (both the shared-domain one and any host-only one) and the old legacy cookie.
+ *
+ * NOTE: res.cookies.set() keeps ONE cookie per name, so calling it twice for cop_session made the second
+ * (host-only) call overwrite the first (shared-domain) one - the real cookie was never cleared and the
+ * home page just sent people straight back to the dashboard. We append raw Set-Cookie headers instead,
+ * so every variant is really sent.
+ */
 export function clearSessionCookie(res: NextResponse) {
-  const base = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/', maxAge: 0 };
-  res.cookies.set(SESSION_COOKIE, '', { ...base, domain: cookieDomain() });
-  res.cookies.set(SESSION_COOKIE, '', base); // host-only copy, if one ever existed
-  res.cookies.delete(LEGACY_SESSION_COOKIE);
-  res.cookies.delete(NEXT_COOKIE);
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const expire = (name: string, domain?: string) =>
+    res.headers.append(
+      'Set-Cookie',
+      `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${secure}${domain ? `; Domain=${domain}` : ''}`
+    );
+  const domain = cookieDomain();
+  if (domain) {
+    expire(SESSION_COOKIE, domain); // shared bare-domain cookie (the one login sets)
+    expire(SESSION_COOKIE, `www.${domain}`); // in case a www-scoped copy exists
+  }
+  expire(SESSION_COOKIE); // host-only copy, if one ever existed
+  expire(LEGACY_SESSION_COOKIE);
+  expire(NEXT_COOKIE);
 }
 
 /** Retry on Discord rate limits / transient 5xx so a login never fails just because of a blip. */

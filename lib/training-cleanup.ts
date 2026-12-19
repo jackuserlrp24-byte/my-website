@@ -1,10 +1,10 @@
 import { supabaseAdmin } from '@/lib/portal';
-import { deleteMessage } from '@/lib/discord';
+import { deleteMessageChecked } from '@/lib/discord';
+import { restoreTrainingRoomName } from '@/lib/training-vc';
+import type { Training } from '@/lib/portal-types';
 
-// ---- ASSUMPTIONS (adjust if your schema differs) -------------------------------------------------------------
-// Table `trainings` with: id, starts_at (timestamptz), completed_at (timestamptz|null),
-// and the Discord post it was published as: channel_id + message_id (text|null).
-// -------------------------------------------------------------------------------------------------------------
+// Table `trainings`: id, starts_at, ends_at, completed_at, and the Discord post it was published as
+// (discord_channel_id + discord_message_id).
 
 const TZ = 'Europe/London';
 
@@ -44,33 +44,51 @@ export interface CleanupResult {
   ids: string[];
 }
 
+/** How long a finished training stays on the portal and in the Discord channel before it is removed. */
+export const CLEANUP_GRACE_MS = 60 * 60 * 1000;
+
 /**
- * Removes trainings that are completed OR were scheduled before today (London time).
- * Trainings scheduled today (any hour) or in the future are never touched.
+ * Removes trainings one hour after they finished: from the portal (trainer panel, trainings page, calendar) and the
+ * Discord post. "Finished" = marked complete, otherwise its end time (cancelled ones included). A training that has
+ * not started, or is still running, is NEVER touched. Anything that fails to delete from Discord is kept and retried
+ * next run. Run it every few minutes (see app/api/cron/trainings).
  */
 export async function cleanupTrainings(opts: { dryRun?: boolean; now?: Date } = {}): Promise<CleanupResult> {
   const dryRun = !!opts.dryRun;
-  const cutoff = londonStartOfToday(opts.now).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const now = opts.now ?? new Date();
+  const threshold = new Date(now.getTime() - CLEANUP_GRACE_MS);
+  const cutoff = threshold.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
+  // Wide query (ended or completed before the threshold, or no end time at all); the exact rule is applied below.
   const { data, error } = await supabaseAdmin
     .from('trainings')
-    .select('id, channel_id, message_id')
-    .or(`completed_at.not.is.null,starts_at.lt.${cutoff}`);
+    .select('*')
+    .or(`completed_at.lt.${cutoff},ends_at.lt.${cutoff},ends_at.is.null`);
   if (error) throw new Error(`Training cleanup query failed: ${error.message}`);
 
-  const rows = (data ?? []) as { id: string; channel_id: string | null; message_id: string | null }[];
+  const rows = ((data ?? []) as Training[]).filter((t) => {
+    const starts = new Date(t.starts_at).getTime();
+    if (starts > now.getTime()) return false; // hasn't started yet
+    const ends = t.ends_at ? new Date(t.ends_at).getTime() : starts + 60 * 60000;
+    const finishedAt = t.completed_at ? new Date(t.completed_at).getTime() : ends;
+    return finishedAt <= threshold.getTime();
+  });
+
   const result: CleanupResult = { cutoff, matched: rows.length, removed: 0, discordFailures: 0, dryRun, ids: rows.map((r) => r.id) };
   if (dryRun || !rows.length) return result;
 
-  // Delete the Discord post first. If that throws, keep the row so tomorrow's run retries it instead of orphaning the post.
+  // Delete the Discord post first. If that fails, keep the row so the next run retries it instead of orphaning the post.
   const deletable: string[] = [];
-  for (const r of rows) {
+  for (const t of rows) {
     try {
-      if (r.channel_id && r.message_id) await deleteMessage(r.channel_id, r.message_id);
-      deletable.push(r.id);
+      if (t.room_renamed) await restoreTrainingRoomName(t).catch(() => {});
+      const channelId = t.discord_channel_id;
+      const ok = !t.discord_message_id || !channelId || !process.env.DISCORD_BOT_TOKEN || (await deleteMessageChecked(channelId, t.discord_message_id));
+      if (ok) deletable.push(t.id);
+      else result.discordFailures++;
     } catch (err) {
       result.discordFailures++;
-      console.error(`Training cleanup: could not delete Discord post for ${r.id}:`, err);
+      console.error(`Training cleanup: could not delete Discord post for ${t.id}:`, err);
     }
   }
 

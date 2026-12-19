@@ -5,6 +5,7 @@ import { getPortalUser, supabaseAdmin } from '@/lib/portal';
 import { hasCommandRank } from '@/lib/met-access';
 import { getOfficerOptions, nameFor } from '@/lib/met-officers';
 import { endLoaEarly, submitLoa } from '@/lib/loa';
+import { daysBetween, londonToday, prettyDate } from '@/lib/london-time';
 import type { ActionResult } from '@/lib/portal-types';
 
 export async function requestLoa(formData: FormData): Promise<ActionResult> {
@@ -46,6 +47,8 @@ export async function addRotaShift(formData: FormData): Promise<ActionResult> {
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, message: 'Pick a valid date.' };
   if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return { ok: false, message: 'Pick a start and end time.' };
+
+  if (daysBetween(londonToday(), date) < 0) return { ok: false, message: `${prettyDate(date)} has already passed - pick today or a day in the future.` };
 
   const name = nameFor(await getOfficerOptions(), memberId);
   if (!name) return { ok: false, message: 'Choose a whitelisted officer.' };

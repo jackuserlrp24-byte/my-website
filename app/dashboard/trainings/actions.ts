@@ -5,11 +5,12 @@ import { getPortalUser, supabaseAdmin } from '@/lib/portal';
 import { TRAININGS_CHANNEL_ID, deleteMessage, editMessage, getGuildMember, postMessage, sendDm } from '@/lib/discord';
 import { trainingCancelDmPayload, trainingCompleteDmPayload, trainingDelayDmPayload, trainingDmPayload, trainingPayload } from '@/lib/embeds';
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
-import { isLateNightLondon, londonLocalToUtc } from '@/lib/london-time';
+import { daysBetween, isLateNightLondon, londonLocalToUtc, londonToday, prettyDate } from '@/lib/london-time';
 import { REQUESTABLE_ROLES, TRAINING_PING_ROLE_ID, TRAINING_ROOM_IDS } from '@/lib/training-config';
 import { asDepartment, defaultVcLabel, TRAINING_POST_CHANNEL_ID } from '@/lib/training-departments';
 import { applyTrainingRoomName, restoreTrainingRoomName, roomNameFor } from '@/lib/training-vc';
 import { markTrainingComplete } from '@/lib/training-complete';
+import { dmMany, hostChangeDmPayload, newHostDmPayload, rescheduleDmPayload, resetReminder, trainingAudience } from '@/lib/training-notify';
 import { pickFreeRoom } from '@/lib/training-rooms';
 import { liftBarsForKey } from '@/lib/training-bars';
 import { trainingKey } from '@/lib/training-key';
@@ -73,6 +74,8 @@ export async function createTraining(formData: FormData): Promise<ActionResult> 
 
   const startsAt = londonLocalToUtc(date, startTime);
   if (Number.isNaN(startsAt.getTime())) return fail('Invalid date or time.');
+  if (daysBetween(londonToday(), date) < 0) return fail(`${prettyDate(date)} has already passed - pick today or a day in the future.`);
+  if (startsAt.getTime() < Date.now()) return fail('That start time has already passed - pick a later time.');
   // No end time on the form: it's the template's length (default 60 min) so rooms and "finished" checks still work.
   const tplKey = field(formData, 'templateKey', 60);
   const durationMins = TRAINING_TEMPLATES.find((t) => t.key === tplKey)?.durationMins ?? 60;
@@ -262,24 +265,91 @@ export async function delayTraining(trainingId: string, minutes: number, reason:
   const training = row as Training;
   const divName = await divisionName(training.division_id);
 
+  // The Discord post is edited in place (no extra channel message, no ping); everyone involved gets a DM instead.
   if (training.discord_message_id) {
-    const channel = training.discord_channel_id || TRAININGS_CHANNEL_ID;
-    await editMessage(channel, training.discord_message_id, trainingPayload(training, divName));
-    await postMessage(channel, {
-      content: `**${training.id} delayed by ${mins} minutes.** New start: <t:${Math.floor(new Date(training.starts_at).getTime() / 1000)}:t> (<t:${Math.floor(new Date(training.starts_at).getTime() / 1000)}:R>).${note ? ` Reason: ${note}` : ''}`,
-      message_reference: { message_id: training.discord_message_id, fail_if_not_exists: false },
-      allowed_mentions: { parse: [] },
-    });
+    await editMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id, trainingPayload(training, divName));
   }
-
-  const ids = training.attending_ids ?? [];
-  const results = await Promise.all(ids.map((id) => sendDm(id, trainingDelayDmPayload(training, divName))));
-  const dmd = results.filter(Boolean).length;
+  await resetReminder(training.id); // the "starting soon" DM goes out again for the new time
+  const ids = trainingAudience(training as Training & { host_id?: string | null }, { exclude: [user.id] });
+  const dmd = await dmMany(ids, trainingDelayDmPayload(training, divName));
 
   revalidatePath('/dashboard/trainings');
   return {
     ok: true,
-    message: `${training.id} delayed by ${mins} minutes. ${dmd} of ${ids.length} attendee${ids.length === 1 ? '' : 's'} DMed.`,
+    message: `${training.id} delayed by ${mins} minutes. The Discord post was updated and ${dmd} of ${ids.length} ${ids.length === 1 ? 'person' : 'people'} DMed.`,
+  };
+}
+
+/**
+ * Trainers only: move a training to a new date / time (UK time). Keeps its length, edits the Discord post in place
+ * (no role ping) and DMs everyone booked on plus the instructor.
+ */
+export async function rescheduleTraining(trainingId: string, date: string, time: string, reason: string): Promise<ActionResult> {
+  const user = await getPortalUser();
+  if (!user?.isTrainer) return fail('Only trainers can reschedule trainings.');
+
+  const d = String(date ?? '').trim();
+  const t = String(time ?? '').trim();
+  const note = String(reason ?? '').trim().slice(0, 200);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return fail('Pick a valid date.');
+  if (!/^\d{2}:\d{2}$/.test(t)) return fail('Pick a start time.');
+
+  const { data } = await supabaseAdmin.from('trainings').select('*').eq('id', trainingId).maybeSingle();
+  if (!data) return fail('Training not found.');
+  const current = data as Training;
+  if (current.cancelled_at) return fail('This training is cancelled.');
+  if (current.completed_at || new Date(current.ends_at) < new Date()) return fail('This training has already finished.');
+  if (!user.trainerDepartments.includes(asDepartment(current.department))) return fail(`You don't have access to ${asDepartment(current.department)} trainings.`);
+
+  const startsAt = londonLocalToUtc(d, t);
+  if (Number.isNaN(startsAt.getTime())) return fail('Invalid date or time.');
+  if (startsAt.getTime() < Date.now()) return fail('That time has already passed - pick a later time.');
+  if (startsAt.getTime() === new Date(current.starts_at).getTime()) return fail('That is the time it is already booked for.');
+
+  const durationMs = Math.max(60000, new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime());
+  const endsAt = new Date(startsAt.getTime() + durationMs);
+
+  // Put the room name back before moving (it gets renamed again shortly before the new start).
+  if (current.room_renamed) await restoreTrainingRoomName(current);
+
+  const { data: row, error } = await supabaseAdmin
+    .from('trainings')
+    .update({
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      original_starts_at: current.original_starts_at ?? current.starts_at,
+      delay_reason: note || null,
+    })
+    .eq('id', trainingId)
+    .select('*')
+    .single();
+  if (error || !row) {
+    console.error('Training reschedule failed:', error);
+    return fail('Could not reschedule the training.');
+  }
+  const training = row as Training;
+
+  // The old room may be taken at the new time: pick a free one (keeps the current one when it is still free).
+  const roomId = await pickFreeRoom(training.starts_at, training.ends_at, training.id);
+  if (roomId && roomId !== training.room_id) {
+    const { error: roomErr } = await supabaseAdmin.from('trainings').update({ room_id: roomId }).eq('id', training.id);
+    if (!roomErr) training.room_id = roomId;
+  }
+  await resetReminder(training.id);
+
+  const divName = await divisionName(training.division_id);
+  if (training.discord_message_id) {
+    await editMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id, trainingPayload(training, divName));
+  }
+  const ids = trainingAudience(training as Training & { host_id?: string | null }, { exclude: [user.id] });
+  const dmd = await dmMany(ids, rescheduleDmPayload(training, current.starts_at, note));
+
+  revalidatePath('/dashboard/trainings');
+  revalidatePath('/dashboard/calendar');
+  revalidatePath('/trainer', 'layout');
+  return {
+    ok: true,
+    message: `${training.id} moved to ${prettyDate(d)} at ${t} UK. The Discord post was updated and ${dmd} of ${ids.length} ${ids.length === 1 ? 'person' : 'people'} DMed.`,
   };
 }
 
@@ -317,21 +387,24 @@ export async function changeTrainingHost(trainingId: string, who: string): Promi
   const training = row as Training;
   // Keep the instructor's Discord ID in step with the host name (best-effort; needs supabase/training-complete.sql).
   await supabaseAdmin.from('trainings').update({ host_id: /^\d{17,20}$/.test(idCandidate) ? idCandidate : null }).eq('id', training.id);
+  const newHostId = /^\d{17,20}$/.test(idCandidate) ? idCandidate : null;
+  const oldHostId = (current as Training & { host_id?: string | null }).host_id ?? null;
+  (training as Training & { host_id?: string | null }).host_id = newHostId;
   if (training.discord_message_id) {
-    const channel = training.discord_channel_id || TRAININGS_CHANNEL_ID;
-    await editMessage(channel, training.discord_message_id, trainingPayload(training, await divisionName(training.division_id)));
-    await postMessage(channel, {
-      content: `**${training.id} instructor changed:** ${oldHost} -> **${newHost}** (by ${user.name})`,
-      message_reference: { message_id: training.discord_message_id, fail_if_not_exists: false },
-      allowed_mentions: { parse: [] },
-    });
+    await editMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id, trainingPayload(training, await divisionName(training.division_id)));
   }
+  // DM the attendees and the old instructor about the swap, and the new instructor that they have it now.
+  const audience = new Set<string>(training.attending_ids ?? []);
+  if (oldHostId) audience.add(oldHostId);
+  [user.id, newHostId ?? ''].forEach((id) => audience.delete(id));
+  const dmd = await dmMany(Array.from(audience), hostChangeDmPayload(training, oldHost, newHost));
+  if (newHostId && newHostId !== user.id) await sendDm(newHostId, newHostDmPayload(training, user.name));
 
   revalidatePath('/dashboard/trainings');
-  return { ok: true, message: `${training.id} instructor changed from ${oldHost} to ${newHost}.` };
+  return { ok: true, message: `${training.id} instructor changed from ${oldHost} to ${newHost}. ${dmd} DM${dmd === 1 ? '' : 's'} sent.` };
 }
 
-/** Trainers only: cancel a session. Edits the Discord post, pings the role (silently overnight, UK time) and DMs everyone booked on. */
+/** Trainers only: cancel a session. Edits the Discord post (no role ping) and DMs everyone booked on plus the instructor. */
 export async function cancelTraining(trainingId: string, reason: string): Promise<ActionResult> {
   const user = await getPortalUser();
   if (!user?.isTrainer) return fail('Only trainers can cancel trainings.');
@@ -357,28 +430,18 @@ export async function cancelTraining(trainingId: string, reason: string): Promis
   const training = row as Training;
   if (training.room_renamed) await restoreTrainingRoomName(training);
   const divName = await divisionName(training.division_id);
-  const silent = isLateNightLondon();
-
+  // No role ping any more: the Discord post is edited to show it's cancelled and everyone involved gets a DM.
   if (training.discord_message_id) {
-    const channel = training.discord_channel_id || TRAININGS_CHANNEL_ID;
-    await editMessage(channel, training.discord_message_id, trainingPayload(training, divName));
-    await postMessage(channel, {
-      content: `<@&${TRAINING_PING_ROLE_ID}> **${training.id} (${training.title}) has been cancelled.**${note ? ` Reason: ${note}` : ''}`,
-      message_reference: { message_id: training.discord_message_id, fail_if_not_exists: false },
-      allowed_mentions: { roles: [TRAINING_PING_ROLE_ID] },
-      ...(silent ? { flags: 4096 } : {}), // SUPPRESS_NOTIFICATIONS: still tags the role, but no push / sound
-    });
+    await editMessage(training.discord_channel_id || TRAININGS_CHANNEL_ID, training.discord_message_id, trainingPayload(training, divName));
   }
-
-  const ids = training.attending_ids ?? [];
-  const results = await Promise.all(ids.map((id) => sendDm(id, trainingCancelDmPayload(training, divName))));
-  const dmd = results.filter(Boolean).length;
+  const ids = trainingAudience(training as Training & { host_id?: string | null }, { exclude: [user.id] });
+  const dmd = await dmMany(ids, trainingCancelDmPayload(training, divName));
 
   revalidatePath('/dashboard/trainings');
   revalidatePath('/dashboard/calendar');
   return {
     ok: true,
-    message: `${training.id} cancelled. Role ${silent ? 'pinged silently (late night)' : 'pinged'}, ${dmd} of ${ids.length} attendee${ids.length === 1 ? '' : 's'} DMed.`,
+    message: `${training.id} cancelled. The Discord post was updated and ${dmd} of ${ids.length} ${ids.length === 1 ? 'person' : 'people'} (attendees + instructor) DMed.`,
   };
 }
 

@@ -51,3 +51,34 @@ export function formatCloseDate(date: string): string {
   const [y, m, d] = date.split('-').map(Number);
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(Date.UTC(y, m - 1, d)));
 }
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** "2026-12-12" -> "Saturday" (the real weekday of that calendar date). */
+export function weekdayOf(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
+/** "2026-12-12" -> "Saturday, 12 December" (year added only when it is not this year). */
+export function prettyDate(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const thisYear = Number(londonToday().slice(0, 4));
+  return `${weekdayOf(date)}, ${d} ${MONTH_NAMES[m - 1]}${y !== thisYear ? ` ${y}` : ''}`;
+}
+
+/** True when the date (YYYY-MM-DD) is a real calendar date (no 31 Feb). */
+export function isRealDate(date: string): boolean {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
+/** Pulls a weekday name out of free text ("Monday 12 December" -> "Monday"), or null. */
+export function weekdayInText(text: string): string | null {
+  const x = text.match(/\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)[a-z]*\b/i);
+  if (!x) return null;
+  const k = x[1].slice(0, 3).toLowerCase();
+  return WEEKDAYS.find((w) => w.slice(0, 3).toLowerCase() === k) ?? null;
+}

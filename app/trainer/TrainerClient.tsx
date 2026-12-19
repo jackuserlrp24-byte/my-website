@@ -8,6 +8,7 @@ import { TRAINING_TEMPLATES } from '@/lib/training-templates';
 import { createTraining, getCurfewStatus, updateTrainingRequirements } from '@/app/dashboard/trainings/actions';
 import { DEPARTMENT_LABELS, defaultVcLabel, trainingVcName, type TrainingDepartment } from '@/lib/training-departments';
 import { londonToday } from '@/lib/london-time';
+import TrainingActions from './TrainingActions';
 import { barFromTrainings, decideRoleRequest, liftTrainingBar, requestRole } from './actions';
 
 const inputClass =
@@ -24,6 +25,7 @@ export interface ManageTraining {
   department: TrainingDepartment;
   starts_at: string;
   vc_label: string | null;
+  host?: string | null;
   requiredKeys: string[];
 }
 
@@ -161,7 +163,10 @@ export default function TrainerClient({
   const [todayY, todayM, todayD] = londonToday().split('-').map(Number);
   const year = month < todayM ? todayY + 1 : todayY;
   const daysInMonth = new Date(year, month, 0).getDate();
-  const safeDay = Math.min(day, daysInMonth);
+  // Days that have already gone can't be picked: an earlier day in the current month snaps to today.
+  const minDay = year === todayY && month === todayM ? todayD : 1;
+  const safeDay = Math.min(Math.max(day, minDay), daysInMonth);
+  const weekdayName = new Date(Date.UTC(year, month - 1, safeDay)).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
   const dateValue = `${year}-${String(month).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -206,7 +211,7 @@ export default function TrainerClient({
             Post Training
           </button>
           <button onClick={() => setTab('manage')} className={`${btnClass} ${tab === 'manage' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
-            Requirements
+            Manage Trainings
           </button>
           {showRoles && (
             <button onClick={() => setTab('roles')} className={`${btnClass} ${tab === 'roles' ? '' : '!bg-neutral-800 hover:!bg-neutral-700'}`}>
@@ -289,13 +294,14 @@ export default function TrainerClient({
                   ))}
                 </select>
                 <select value={safeDay} onChange={(e) => setDay(Number(e.target.value))} className={inputClass}>
-                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => (
+                  {Array.from({ length: daysInMonth - minDay + 1 }, (_, i) => i + minDay).map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
                   ))}
                 </select>
               </div>
+              <p className="text-[11px] text-neutral-500 mt-1">{weekdayName}, {safeDay} {MONTHS[month - 1]} {year}</p>
             </div>
             <div>
               <label className="block text-[11px] text-neutral-400 mb-1">Start</label>
@@ -344,7 +350,7 @@ export default function TrainerClient({
 
       {tab === 'manage' && (
         <div className="bg-neutral-900 border border-neutral-800 p-6 space-y-4">
-          <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">Upcoming {dept} trainings</h3>
+          <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">Upcoming {dept} trainings <span className="text-neutral-500 normal-case font-normal">- reschedule, delay, swap instructor or cancel; attendees are DMed</span></h3>
           {deptManage.length === 0 ? (
             <p className="text-xs font-mono text-neutral-500">No upcoming {dept} trainings. Post one from the Post Training tab.</p>
           ) : (
@@ -374,6 +380,7 @@ export default function TrainerClient({
                   >
                     {pending ? 'Saving...' : 'Save requirements'}
                   </button>
+                  <TrainingActions id={m.id} title={m.title} startsAt={m.starts_at} host={m.host} onResult={setResult} />
                 </div>
               );
             })
