@@ -59,7 +59,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
   const nextNum = highest + 1;
   const patrolId = `PAT-${nextNum < 10 ? `00${nextNum}` : nextNum < 100 ? `0${nextNum}` : nextNum}`;
 
-  const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
+  const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 5 min before the start
   const timeString = buildTimeString(startTime, endTime, closeTime);
   const card = await buildPatrolCard({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], mentionEveryone: !isTest, isTest });
 

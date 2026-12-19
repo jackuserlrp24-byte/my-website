@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { buildPatrolCard } from '@/lib/patrol-card';
+import { bookingsClosed } from '@/lib/patrol-embed';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -17,6 +18,12 @@ export async function POST(request: Request) {
 
     if (!patrolId || !attendance) {
       return NextResponse.json({ success: false, error: 'Missing parameters' }, { status: 400 });
+    }
+
+    // Bookings are closed once the close time (5 minutes before the patrol starts) has passed: no changes at all.
+    const { data: current } = await supabase.from('patrols').select('date, time').eq('id', patrolId).maybeSingle();
+    if (current && bookingsClosed(current)) {
+      return NextResponse.json({ success: false, error: 'Bookings for this patrol are closed.' }, { status: 403 });
     }
 
     const attending: string[] = attendance.attending ?? [];

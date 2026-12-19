@@ -1,4 +1,4 @@
-import { PATROL_PORTAL_URL, minusMinutes, shortDate, type PatrolEmbedInput } from '@/lib/patrol-embed';
+import { PATROL_PORTAL_URL, bookingsClosed, resolveCloseTime, shortDate, type PatrolEmbedInput } from '@/lib/patrol-embed';
 import { getPatrolIcons, withIcon, type PatrolIcons } from '@/lib/patrol-icons';
 import { resolveBannerUrl } from '@/lib/patrol-banners';
 
@@ -66,6 +66,7 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
   const [start, end, close] = String(p.time ?? '').split('\n');
   const day = shortDate(p.date, p.iso);
   const when = (t?: string) => (t && t !== 'TBD' ? `${day} ${t}` : 'TBD');
+  const closed = bookingsClosed(p); // bookings shut: both buttons are greyed out
   const banner = resolveBannerUrl(p.imageUrl); // 'banner:N' -> the site's own /patrol-banners/N.jpg
 
   // No @everyone in the card. The real ping is sent as its own message right before the card is posted (see postPatrol).
@@ -78,7 +79,7 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
     fields: [
       { name: 'Patrol Starts', value: fence(when(start)), inline: true },
       { name: 'Patrol Ends', value: fence(when(end)), inline: true },
-      { name: 'Bookings Close', value: fence(when(close || minusMinutes(start ?? '', 30))), inline: true },
+      { name: 'Bookings Close', value: fence(when(resolveCloseTime(p.time) ?? close)), inline: true },
       roster('Booked On', icons.booked, p.attending ?? [], 'No one booked on yet.'),
       roster('Not Attending', icons.absent, p.unattending ?? [], 'No one marked absent.'),
     ],
@@ -99,8 +100,8 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
       {
         type: 1,
         components: [
-          { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on' },
-          { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending' },
+          { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on', disabled: closed },
+          { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending', disabled: closed },
           { type: 2, style: 5, label: 'View Portal', url: PATROL_PORTAL_URL },
         ],
       },

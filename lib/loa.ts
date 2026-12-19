@@ -1,5 +1,7 @@
 import { supabaseAdmin, type PortalUser } from '@/lib/portal';
-import { getGuildMember, getMemberNick, postMessage, sendDm, setMemberNickname } from '@/lib/discord';
+import { getGuildMember, getMemberNick, setMemberNickname } from '@/lib/discord';
+import { commandTeamOf, postLoaLog, sendLoaDm } from '@/lib/loa-notify';
+import { judgeReason } from '@/lib/loa-judge';
 import { daysBetween, londonToday } from '@/lib/london-time';
 import { LOA_LOG_CHANNEL_ID } from '@/lib/training-config';
 
@@ -33,6 +35,19 @@ const clip = (v: string, n: number) => (v.length > n ? `${v.slice(0, n - 1)}…`
 
 const LOW_EFFORT = ['idk', 'none', 'na', 'n a', 'nothing', 'personal', 'busy', 'because', 'just because', 'no reason', 'not sure', 'test', 'asdf', 'dont want to', 'break'];
 
+// Joke / troll / nonsense reasons. Anything matching one of these is declined.
+const ABSURD: RegExp[] = [
+  /\b(aliens?|ufo|zombies?|vampires?|werewol(f|ves)|dragons?|wizards?|narnia|hogwarts|time[- ]travel|santa claus|father christmas)\b/i,
+  /\b(going|moving|flying|travell?ing) to (mars|the moon|space|jupiter|atlantis)\b/i,
+  /\b(skibidi|rizz|gyatt|ligma|sugma|bofa|deez|sus|poop|fart|farting|butt|penis|boobs?|nuts)\b/i,
+  /\b(lol|lmao|lmfao|rofl|bruh|xd|kek)\b/i,
+  /\b(fuck\w*|shit\w*|cunt|twat|wank\w*|bollocks)\b/i,
+  /\b(for ever|forever|never coming back|for life|until i die|rest of my life)\b/i,
+  /\b(because i said so|because i can|i do what i want|i feel like it|cba|can'?t be bothered|cant be arsed|can'?t be arsed|im bored|i'?m bored|too lazy|no reason)\b/i,
+  /(asdf|qwer|zxcv|hjkl|jkjk)/i,
+  /(\p{Extended_Pictographic}[\s\S]*){4,}/u, // emoji spam
+];
+
 /** Returns why a reason is not good enough, or null if it is fine. */
 export function assessReason(reason: string): string | null {
   const r = reason.trim();
@@ -49,6 +64,7 @@ export function assessReason(reason: string): string | null {
 
   const plain = r.toLowerCase().replace(/[^a-z' ]/g, '').trim();
   if (LOW_EFFORT.includes(plain)) return 'The reason is too vague - say what is keeping you away.';
+  if (ABSURD.some((re) => re.test(r))) return 'That is not a serious reason for an LOA. Give a real explanation (work, holiday, illness, exams, family, a break from the game...).';
   return null;
 }
 
@@ -83,6 +99,10 @@ export async function assessLoa(userId: string, input: LoaInput): Promise<string
   const overlaps = (existing ?? []).some((e) => input.startDate <= e.end_date && input.endDate >= e.start_date);
   if (overlaps) return 'You already have an LOA that covers some of these dates.';
 
+  // Optional AI check for jokes the word list misses (only runs when ANTHROPIC_API_KEY is set).
+  const joke = await judgeReason(input.reason, input.startDate, input.endDate);
+  if (joke) return joke;
+
   return null;
 }
 
@@ -110,14 +130,16 @@ async function restoreNickname(row: LoaRequest): Promise<boolean | null> {
 // ---------- Logging + DMs ----------
 
 async function logLoa(kind: 'approved' | 'declined' | 'ended', row: LoaRequest, extra: { title: string; lines: string[]; nickname?: string }) {
-  await postMessage(LOA_LOG_CHANNEL_ID, {
+  // Met / LAS / LFB / Civ Command get their team name instead of a generic "staff" label.
+  const team = await commandTeamOf(row.discord_id);
+  await postLoaLog(LOA_LOG_CHANNEL_ID, {
     embeds: [
       {
-        title: extra.title,
+        title: team ? `${team} - ${extra.title}` : extra.title,
         description: extra.lines.join('\n'),
         color: COLOUR[kind],
         fields: [
-          { name: 'Command member', value: `<@${row.discord_id}>\n${row.username ? `@${row.username}` : ''} (\`${row.discord_id}\`)`, inline: true },
+          { name: team ?? 'Member', value: `<@${row.discord_id}>\n${row.username ? `@${row.username}` : ''} (\`${row.discord_id}\`)`, inline: true },
           { name: 'Dates', value: `${row.start_date} → ${row.end_date}`, inline: true },
           { name: 'Reason', value: clip(row.reason, 1000), inline: false },
           ...(extra.nickname ? [{ name: 'Discord name', value: extra.nickname, inline: false }] : []),
@@ -125,7 +147,6 @@ async function logLoa(kind: 'approved' | 'declined' | 'ended', row: LoaRequest, 
         timestamp: new Date().toISOString(),
       },
     ],
-    allowed_mentions: { parse: [] },
   });
 }
 
@@ -134,11 +155,19 @@ const endButton = (row: LoaRequest) => [
   { type: 1, components: [{ type: 2, style: 4, label: row.status === 'approved' ? 'Cancel LOA' : 'End LOA now', custom_id: `loa_end:${row.id}` }] },
 ];
 
-async function dmLoa(row: LoaRequest, title: string, text: string, kind: 'approved' | 'declined' | 'ended', withButton = false) {
-  await sendDm(row.discord_id, {
+/** DMs the member. Returns false (and says so in the LOA log) when Discord refuses, e.g. their DMs are closed. */
+async function dmLoa(row: LoaRequest, title: string, text: string, kind: 'approved' | 'declined' | 'ended', withButton = false): Promise<boolean> {
+  const out = await sendLoaDm(row.discord_id, {
     embeds: [{ title, description: text, color: COLOUR[kind] }],
     ...(withButton ? { components: endButton(row) } : {}),
   });
+  if (!out.ok) {
+    const why = out.code === 50007 ? 'their DMs are closed (Server settings > Privacy > allow direct messages from server members)' : out.error ?? 'unknown error';
+    await postLoaLog(LOA_LOG_CHANNEL_ID, {
+      embeds: [{ title: 'Could not DM member', description: `Tried to send "${title}" to <@${row.discord_id}> but failed: ${why}.`, color: COLOUR.declined, timestamp: new Date().toISOString() }],
+    });
+  }
+  return out.ok;
 }
 
 // ---------- Submit ----------
@@ -200,9 +229,9 @@ export async function submitLoa(user: PortalUser, input: LoaInput): Promise<{ ok
     lines: [`**${user.name}** is on leave. The portal checked and authorised it.`, nickLine],
     nickname: row.applied_nick ?? undefined,
   });
-  await dmLoa(row, 'Your LOA was approved', `${row.start_date} → ${row.end_date}.\n${nickLine}\n\nBack early? Press the button below, or end it on the portal (Command > Leave of Absence). Otherwise it ends by itself and your name goes back to normal. I'll DM you on your last day and when it's over.`, 'approved', true);
+  const dmOk = await dmLoa(row, 'Your LOA was approved', `${row.start_date} → ${row.end_date}.\n${nickLine}\n\nBack early? Press the button below, or end it on the portal (Command > Leave of Absence). Otherwise it ends by itself and your name goes back to normal. I'll DM you on your last day and when it's over.`, 'approved', true);
 
-  return { ok: true, message: `LOA approved (${row.start_date} → ${row.end_date}). ${nickLine}` };
+  return { ok: true, message: `LOA approved (${row.start_date} → ${row.end_date}). ${nickLine}${dmOk ? '' : " I couldn't DM you - turn on direct messages from server members."}` };
 }
 
 // ---------- Activate / expire ----------

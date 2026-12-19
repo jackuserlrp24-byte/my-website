@@ -77,10 +77,51 @@ export function minusMinutes(hhmm: string, mins: number): string {
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }
 
-/** The `time` column value: start, end and (default 30 min before start) when bookings close. */
+/** Bookings close this many minutes before the patrol starts (unless staff typed a custom close time). */
+export const BOOKINGS_CLOSE_MINS = 5;
+
+/** The `time` column value: start, end and (default 5 min before start) when bookings close. */
 export function buildTimeString(start: string, end: string, close?: string | null): string {
   const s = start || 'TBD';
-  return `${s}\n${end || 'TBD'}\n${close || minusMinutes(s, 30)}`;
+  return `${s}\n${end || 'TBD'}\n${close || minusMinutes(s, BOOKINGS_CLOSE_MINS)}`;
+}
+
+/**
+ * The "HH:MM" bookings close at, from the stored `time` column ("start\nend\nclose").
+ * Patrols posted before this change stored start-30 as their default; that old default counts as "not set" so
+ * they also close 5 minutes before the start. A close time staff typed in on purpose is kept.
+ * Returns null when the start time is TBD (nothing to work out).
+ */
+export function resolveCloseTime(time: string): string | null {
+  const [start, , close] = String(time ?? '').split('\n');
+  if (!isHHMM(start ?? '')) return isHHMM(close ?? '') ? close : null;
+  const legacyDefault = minusMinutes(start, 30);
+  if (isHHMM(close ?? '') && close !== legacyDefault) return close;
+  return minusMinutes(start, BOOKINGS_CLOSE_MINS);
+}
+
+/** Current London date (YYYY-MM-DD) and minutes since midnight. */
+function londonNow(now: Date): { iso: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '0';
+  return { iso: `${get('year')}-${get('month')}-${get('day')}`, minutes: (Number(get('hour')) % 24) * 60 + Number(get('minute')) };
+}
+
+/** True once bookings have closed: from the close time (default 5 min before the start) onwards, London time. */
+export function bookingsClosed(p: { date: string; time: string; iso?: string | null }, now: Date = new Date()): boolean {
+  const closeAt = resolveCloseTime(p.time);
+  if (!closeAt) return false;
+  const iso = p.iso || parsePatrolDate(p.date, now);
+  if (!iso) return false;
+  const n = londonNow(now);
+  const diffDays = (Date.parse(iso) - Date.parse(n.iso)) / 86400000;
+  if (diffDays > 200) return true; // date got read as next year because it has already passed
+  if (diffDays > 0) return false;
+  if (diffDays < 0) return true;
+  const [h, m] = closeAt.split(':').map(Number);
+  return n.minutes >= h * 60 + m;
 }
 
 export function shortDate(date: string, iso?: string | null): string {
@@ -121,7 +162,7 @@ export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
     fields: [
       field('Patrol Starts', '', when(start)),
       field('Patrol Ends', '', when(end)),
-      field('Bookings Close', '', when(close || minusMinutes(start ?? '', 30))),
+      field('Bookings Close', '', when(resolveCloseTime(p.time) ?? close)),
       listField('Booked On', icons.booked, p.attending ?? [], 'No one booked on yet.'),
       listField('Not Attending', icons.absent, p.unattending ?? [], 'No one marked absent.'),
     ],
@@ -132,13 +173,13 @@ export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
   return embed;
 }
 
-export function patrolButtons(icons: PatrolIcons) {
+export function patrolButtons(icons: PatrolIcons, closed = false) {
   return [
     {
       type: 1,
       components: [
-        { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on' },
-        { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending' },
+        { type: 2, style: 3, label: 'Book On', ...(icons.btnBook ? { emoji: icons.btnBook } : {}), custom_id: 'patrol_book_on', disabled: closed },
+        { type: 2, style: 4, label: 'Not Attending', ...(icons.btnAbsent ? { emoji: icons.btnAbsent } : {}), custom_id: 'patrol_not_attending', disabled: closed },
         { type: 2, style: 5, label: 'View Portal', url: PATROL_PORTAL_URL },
       ],
     },
@@ -148,5 +189,5 @@ export function patrolButtons(icons: PatrolIcons) {
 /** Embed + buttons, ready to POST or PATCH as a Discord message body. Async: it makes sure the bot's icons exist first. */
 export async function buildPatrolMessage(p: PatrolEmbedInput) {
   const icons = await getPatrolIcons();
-  return { embeds: [buildPatrolEmbed(p, icons)], components: patrolButtons(icons) };
+  return { embeds: [buildPatrolEmbed(p, icons)], components: patrolButtons(icons, bookingsClosed(p)) };
 }

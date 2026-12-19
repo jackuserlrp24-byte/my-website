@@ -9,6 +9,8 @@ import { cantMakeRow, leftPickerComponents, roleRequestPayload, trainingDmPayloa
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
 import { CIV_APPLY_PREFIX, civApplyWelcomePayload } from '@/lib/civ-application';
 import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
+import { bookingsClosed } from '@/lib/patrol-embed';
+import { closePatrolBookings } from '@/lib/patrol-close';
 import type { Division } from '@/lib/portal-types';
 import type { Training } from '@/lib/portal-types';
 
@@ -206,7 +208,7 @@ async function handleTrainingLeft(body: Interaction & { data?: { values?: string
   return NextResponse.json({ type: 6 });
 }
 
-async function handleRoleRequestButton(body: Interaction, customId: string) {
+function handleRoleRequestButton(body: Interaction, customId: string) {
   if (!canReviewRoleRequests(body.member?.roles ?? [])) {
     return reply('Only Silver or Gold Command can approve or deny role requests.');
   }
@@ -214,10 +216,15 @@ async function handleRoleRequestButton(body: Interaction, customId: string) {
   const [action, id] = customId.split(':');
   const reviewer = body.member?.nick || body.member?.user?.global_name || body.member?.user?.username || 'Gold Command';
 
-  const result = await reviewRoleRequest(id, action === 'rolereq_approve', reviewer);
-  if (!result.ok) return reply(result.message);
-
-  return NextResponse.json({ type: 7, data: roleRequestPayload(result.row, result.label, false) });
+  // Approving gives the role and DMs the person, which can take longer than Discord's 3 seconds. If we make
+  // Discord wait, the button shows "This interaction failed" even though it worked. So answer straight away
+  // (deferred update) and do the work in the background, then edit the request message.
+  defer(async () => {
+    const result = await reviewRoleRequest(id, action === 'rolereq_approve', reviewer);
+    if (!result.ok) return followUp(body, result.message);
+    await editOriginal(body, roleRequestPayload(result.row, result.label, false));
+  });
+  return NextResponse.json({ type: 6 });
 }
 
 // ---- Ban appeal tickets ----
@@ -319,6 +326,13 @@ async function computePatrol(body: Interaction, customId: string, userNameLookup
     userNameLookup,
   ]);
   if (!patrol) return { error: `Error: Could not locate active ${recordLabel} record for this message.` };
+
+  // Bookings shut 5 minutes before the patrol starts: nobody can book on OR mark not attending after that.
+  // The check runs here on the server, so it holds even if the buttons have not been greyed out yet.
+  if (table === 'patrols' && bookingsClosed(patrol)) {
+    defer(() => closePatrolBookings(patrol.id)); // grey the buttons out on the post
+    return { error: 'Bookings for this patrol are closed. They close 5 minutes before the patrol starts.' };
+  }
 
   let attending: string[] = patrol.attending || [];
   let unattending: string[] = patrol.unattending || [];
@@ -525,6 +539,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid interaction type' }, { status: 400 });
   } catch (err) {
     console.error('Interaction verification error:', err);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    // Answer Discord with a visible message instead of a 500 (a 500 just shows "This interaction failed").
+    return NextResponse.json({ type: 4, data: { content: 'Something went wrong handling that button. Please try again.', flags: 64 } });
   }
 }
