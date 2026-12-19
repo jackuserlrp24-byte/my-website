@@ -15,7 +15,7 @@ import { resolveBannerUrl } from '@/lib/patrol-banners';
  *                     footer     [CO icon] Central Operations Portal  + timestamp
  *   ActionRow         [Book On] [Not Attending] [View Portal]
  *
- * Each field's value is a code block, which is how a Discord embed gets the dark rounded "box". Use buildPatrolCard()
+ * Field values are plain text (no code fences). Use buildPatrolCard()
  * everywhere the patrol post is created OR edited (posting, attendance updates) so it never drifts from this layout.
  */
 export const IS_EPHEMERAL = 1 << 6;
@@ -37,7 +37,8 @@ export interface PatrolCardInput extends PatrolEmbedInput {
 const MAX_NAMES = 20; // per roster box; the rest become "…and N more" (a field value is limited to 1024 characters)
 const FOOTER_ICON = process.env.PATROL_FOOTER_ICON_URL || 'https://www.centraloperationsportal.com/patrol-icons/logo.png';
 
-const fence = (body: string) => `\`\`\`\n${body}\n\`\`\``;
+// Plain text values: no ``` code fences, so no backticks or code-block box in the fields.
+const fence = (body: string) => body;
 
 function roster(label: string, icon: string, names: string[], empty: string) {
   let body = empty;
