@@ -46,12 +46,22 @@ export interface PatrolEmbedInput {
 }
 
 /**
- * Discord embeds cannot draw a box around a field, so each field's text is put in a code block: that gives the dark
- * rounded box seen in the design. Set PATROL_BOXED_FIELDS=off to go back to plain text.
+ * Discord embeds cannot draw a box around a field, so each field is a code block that holds BOTH the heading and the
+ * text: that gives the dark rounded box from the design (the field's own name is blank). Custom emoji do not render
+ * inside code blocks, so the Booked On / Not Attending headings have no icon in this mode.
+ * Set PATROL_BOXED_FIELDS=off for plain fields instead (heading above, with its icon).
  */
 const BOXED = (process.env.PATROL_BOXED_FIELDS ?? 'on').toLowerCase() !== 'off';
-const box = (text: string) => (BOXED ? `\`\`\`\n${text}\n\`\`\`` : text);
-const BOX_OVERHEAD = BOXED ? 8 : 0;
+const BLANK = '\u200b';
+const fence = (text: string) => `\`\`\`\n${text}\n\`\`\``;
+const BOX_OVERHEAD = 8;
+
+/** One field: boxed (heading inside the box) or plain (heading as the field name). */
+function field(label: string, icon: string, body: string) {
+  return BOXED
+    ? { name: BLANK, value: fence(`${label}\n${body}`), inline: true }
+    : { name: withIcon(icon, label), value: body, inline: true };
+}
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -71,7 +81,7 @@ export function buildTimeString(start: string, end: string, close?: string | nul
   return `${s}\n${end || 'TBD'}\n${close || minusMinutes(s, 30)}`;
 }
 
-function shortDate(date: string, iso?: string | null): string {
+export function shortDate(date: string, iso?: string | null): string {
   const real = iso || parsePatrolDate(date, new Date());
   if (!real) return date || 'TBD';
   const [y, m, d] = real.split('-').map(Number);
@@ -84,17 +94,17 @@ function listField(label: string, icon: string, names: string[], empty: string) 
   const lines = names.map((n) => `• ${n}`);
   let value = lines.join('\n');
   if (!lines.length) value = empty;
-  else if (value.length > 1024 - BOX_OVERHEAD) {
+  else if (value.length > 1024 - BOX_OVERHEAD - 40) {
     let shown = 0;
     let out = '';
     for (const l of lines) {
-      if ((out + l + '\n').length > 960 - BOX_OVERHEAD) break;
+      if ((out + l + '\n').length > 940 - BOX_OVERHEAD) break;
       out += l + '\n';
       shown++;
     }
     value = `${out}…and ${lines.length - shown} more`;
   }
-  return { name: withIcon(icon, `${label} (${names.length})`), value: box(value), inline: true };
+  return field(`${label} (${names.length})`, icon, value);
 }
 
 export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
@@ -107,9 +117,9 @@ export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
     description: withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.'),
     color: PATROL_COLORS[p.state ?? 'open'],
     fields: [
-      { name: 'Patrol Starts', value: box(when(start)), inline: true },
-      { name: 'Patrol Ends', value: box(when(end)), inline: true },
-      { name: 'Bookings Close', value: box(when(close || minusMinutes(start ?? '', 30))), inline: true },
+      field('Patrol Starts', '', when(start)),
+      field('Patrol Ends', '', when(end)),
+      field('Bookings Close', '', when(close || minusMinutes(start ?? '', 30))),
       listField('Booked On', icons.booked, p.attending ?? [], 'No one booked on yet.'),
       listField('Not Attending', icons.absent, p.unattending ?? [], 'No one marked absent.'),
     ],

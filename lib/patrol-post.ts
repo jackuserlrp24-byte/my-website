@@ -3,7 +3,8 @@ import { supabaseAdmin } from '@/lib/portal';
 import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 import { daysBetween, isRealDate, londonToday, prettyDate, weekdayInText, weekdayOf } from '@/lib/london-time';
 import { parsePatrolDate } from '@/lib/patrol-cleanup';
-import { buildPatrolMessage, buildTimeString } from '@/lib/patrol-embed';
+import { buildTimeString } from '@/lib/patrol-embed';
+import { buildPatrolCard } from '@/lib/patrol-card';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const TARGET_CHANNEL_ID = '1532786346920247398';
@@ -55,7 +56,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
   const timeString = buildTimeString(startTime, endTime, closeTime);
-  const message = await buildPatrolMessage({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [] });
+  const card = await buildPatrolCard({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], mentionEveryone: !isTest, isTest });
 
   let discordMessageId = null;
   let clearNote = '';
@@ -74,15 +75,18 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+      // Components V2: no `content` / `embeds` allowed, so @everyone (or the test notice) is inside the card itself.
       body: JSON.stringify({
-        ...(isTest ? { content: '**Please do not react to this** - this is a test patrol.', allowed_mentions: { parse: [] } } : { content: '@everyone' }),
-        embeds: message.embeds,
-        components: message.components
+        flags: card.flags,
+        components: card.components,
+        allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
       })
     });
     if (res.ok) {
       const msgData = await res.json();
       discordMessageId = msgData.id;
+    } else {
+      console.error('Patrol post failed:', res.status, await res.text().catch(() => ''));
     }
   }
 
