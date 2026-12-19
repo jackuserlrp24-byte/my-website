@@ -6,7 +6,7 @@ import { resolveBannerUrl } from '@/lib/patrol-banners';
  * The patrol announcement as a normal Discord embed (no image rendering, so it is free and fast on Cloudflare):
  *
  *   message content   @everyone  (Discord draws a real mention pill)
- *   embed             left bar = state colour (grey / green / red)
+ *   embed             left bar = green
  *                     title      [server icon] Server - Organised Patrol
  *                     desc       [calendar icon] Weekend early start patrol !
  *                     row 1      three inline fields: Patrol Starts | Patrol Ends | Bookings Close
@@ -21,7 +21,7 @@ import { resolveBannerUrl } from '@/lib/patrol-banners';
 export const IS_EPHEMERAL = 1 << 6;
 
 export const PATROL_STATE_COLORS = {
-  open: 0x80848e, // not booked on (grey) - what the channel post always shows
+  open: 0x23a55a, // green: the side bar is always green (what the channel post shows, booked or not)
   booked: 0x23a55a, // booked on (green)
   notAttending: 0xda373c, // not attending (red)
 } as const;
