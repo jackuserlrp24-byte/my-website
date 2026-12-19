@@ -34,8 +34,8 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (patrol?.discord_message_id && DISCORD_BOT_TOKEN) {
-      // The patrol post is a Components V2 card (not an embed), so rebuild the whole card from the saved patrol and
-      // PATCH it with the same flags. allowed_mentions stops the @everyone inside the card from pinging again.
+      // Rebuild the whole card from the saved patrol and PATCH it. allowed_mentions stops the @everyone in the
+      // message from pinging again.
       const isTest = /^\[test\]/i.test(patrol.title ?? '');
       const card = await buildPatrolCard({
         title: patrol.title ?? '',
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${patrol.discord_message_id}`, {
         method: 'PATCH',
         headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ flags: card.flags, components: card.components, allowed_mentions: { parse: [] } }),
+        body: JSON.stringify({ ...(card.content ? { content: card.content } : {}), embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } }),
       });
       if (!res.ok) console.error('Patrol card update failed:', res.status, await res.text().catch(() => ''));
     }

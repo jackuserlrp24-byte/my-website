@@ -77,9 +77,10 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-      // Components V2: no `content` / `embeds` allowed, so @everyone (or the test notice) is inside the card itself.
+      // A normal embed message: @everyone (or the test notice) in `content`, the card in `embeds`, buttons in `components`.
       body: JSON.stringify({
-        flags: card.flags,
+        ...(card.content ? { content: card.content } : {}),
+        embeds: card.embeds,
         components: card.components,
         allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
       })
