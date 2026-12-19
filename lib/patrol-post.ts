@@ -55,7 +55,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
   const timeString = buildTimeString(startTime, endTime, closeTime);
-  const message = buildPatrolMessage({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [] });
+  const message = await buildPatrolMessage({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [] });
 
   let discordMessageId = null;
   let clearNote = '';

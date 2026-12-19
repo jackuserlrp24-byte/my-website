@@ -1,6 +1,6 @@
 import { parsePatrolDate } from '@/lib/patrol-cleanup';
 import { weekdayInText } from '@/lib/london-time';
-import { patrolIcons, withIcon } from '@/lib/patrol-icons';
+import { getPatrolIcons, withIcon, type PatrolIcons } from '@/lib/patrol-icons';
 
 /**
  * The patrol announcement, laid out like the design:
@@ -89,11 +89,10 @@ function listField(label: string, icon: string, names: string[], empty: string) 
   return { name: withIcon(icon, `${label} (${names.length})`), value, inline: true };
 }
 
-export function buildPatrolEmbed(p: PatrolEmbedInput) {
+export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
   const [start, end, close] = String(p.time ?? '').split('\n');
   const day = shortDate(p.date, p.iso);
   const when = (t?: string) => (t && t !== 'TBD' ? `${day} ${t}` : 'TBD');
-  const icons = patrolIcons();
 
   const embed: Record<string, unknown> = {
     title: withIcon(/server/i.test(p.title) ? icons.server : '', p.title || 'Patrol Shift'),
@@ -113,8 +112,7 @@ export function buildPatrolEmbed(p: PatrolEmbedInput) {
   return embed;
 }
 
-export function patrolButtons() {
-  const icons = patrolIcons();
+export function patrolButtons(icons: PatrolIcons) {
   return [
     {
       type: 1,
@@ -127,7 +125,8 @@ export function patrolButtons() {
   ];
 }
 
-/** Embed + buttons, ready to POST or PATCH as a Discord message body. */
-export function buildPatrolMessage(p: PatrolEmbedInput) {
-  return { embeds: [buildPatrolEmbed(p)], components: patrolButtons() };
+/** Embed + buttons, ready to POST or PATCH as a Discord message body. Async: it makes sure the bot's icons exist first. */
+export async function buildPatrolMessage(p: PatrolEmbedInput) {
+  const icons = await getPatrolIcons();
+  return { embeds: [buildPatrolEmbed(p, icons)], components: patrolButtons(icons) };
 }
