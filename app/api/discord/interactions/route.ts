@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { renderPatrolImage } from '@/lib/patrol-image';
 import { PATROL_PORTAL_URL } from '@/lib/patrol-embed';
+import { buildPatrolCard } from '@/lib/patrol-card';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
@@ -72,8 +73,8 @@ async function updatePatrolCard(interaction: any) {
   const userId: string = interaction.member?.user?.id ?? interaction.user?.id;
   const name: string =
     interaction.member?.nick ?? interaction.member?.user?.global_name ?? interaction.member?.user?.username ?? userId;
-  const label = `<@${userId}> ${name}`.slice(0, 60);
-  const mine = (entry: string) => entry.includes(userId);
+  const label = String(name).slice(0, 60); // plain name: mentions do not render in code blocks or images
+  const mine = (entry: string) => entry === label;
 
   // 1) Database update
   const { data: patrol, error } = await supabase
@@ -86,8 +87,8 @@ async function updatePatrolCard(interaction: any) {
     return;
   }
 
-  let attending: string[] = (patrol.attending ?? []).filter((e: string) => !mine(e));
-  let unattending: string[] = (patrol.unattending ?? []).filter((e: string) => !mine(e));
+  const attending: string[] = (patrol.attending ?? []).filter((e: string) => !mine(e));
+  const unattending: string[] = (patrol.unattending ?? []).filter((e: string) => !mine(e));
   if (customId === 'patrol_book_on') attending.push(label);
   else if (customId === 'patrol_not_attending') unattending.push(label);
   else return;
@@ -98,7 +99,36 @@ async function updatePatrolCard(interaction: any) {
     return;
   }
 
-  // 2) Image generation
+  const patchUrl = `${API}/webhooks/${appId}/${token}/messages/@original`;
+  const isV2Message = ((interaction.message?.flags ?? 0) & IS_COMPONENTS_V2) === IS_COMPONENTS_V2;
+
+  if (!isV2Message) {
+    // Legacy embed message (what postPatrol posts today). Discord will NOT let it switch to Components V2,
+    // so rebuild the embed card with the new names and PATCH that.
+    const isTest = /^\[test\]/i.test(patrol.title ?? '');
+    const card = await buildPatrolCard({
+      title: patrol.title ?? '',
+      date: patrol.date ?? '',
+      time: patrol.time ?? '',
+      description: patrol.description,
+      imageUrl: patrol.image_url,
+      attending,
+      unattending,
+      mentionEveryone: !isTest,
+      isTest,
+    });
+    const res = await fetch(patchUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } }),
+    });
+    if (res.status !== 200) {
+      console.error('Discord rejected patrol embed PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
+    }
+    return;
+  }
+
+  // 2) Components V2 image card: render the image
   const png = await renderPatrolImage({
     title: patrol.title ?? '',
     date: patrol.date ?? '',
@@ -125,7 +155,7 @@ async function updatePatrolCard(interaction: any) {
   const blob = new Blob([png.slice().buffer], { type: 'image/png' });
   form.append('files[0]', blob, filename);
 
-  const res = await fetch(`${API}/webhooks/${appId}/${token}/messages/@original`, { method: 'PATCH', body: form });
+  const res = await fetch(patchUrl, { method: 'PATCH', body: form });
   if (res.status !== 200) {
     console.error('Discord rejected patrol card PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
   }
