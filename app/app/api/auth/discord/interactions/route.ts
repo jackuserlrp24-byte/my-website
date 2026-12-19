@@ -336,7 +336,9 @@ async function computePatrol(body: Interaction, customId: string, userNameLookup
   // The roster fields are code blocks (that is the dark "box"), and their names start with a custom icon,
   // e.g. "<:booked:123> Booked On (0)". So match with includes() (NOT startsWith) and keep the icon prefix.
   const MAX_NAMES = 20;
-  const fence = (text: string) => '```\n' + text + '\n```';
+  const existing = (body.message?.embeds?.[0]?.fields ?? []) as { name: string; value: string }[];
+  const boxed = existing.some((f) => f.name.includes('Booked On') && f.value.startsWith('```'));
+  const fence = (text: string) => (boxed ? '```\n' + text + '\n```' : text);
   const rosterBody = (names: string[], empty: string) => {
     if (!names.length) return fence(empty);
     const lines: string[] = [];
@@ -353,7 +355,8 @@ async function computePatrol(body: Interaction, customId: string, userNameLookup
   const withCount = (name: string, label: string, count: number) =>
     name.replace(new RegExp(`${label}\\s*\\(\\d+\\)`), `${label} (${count})`);
 
-  const embed = (body.message?.embeds?.[0] || {}) as { fields?: { name: string; value: string; inline?: boolean }[] };
+  const embed = (body.message?.embeds?.[0] || {}) as { color?: number; fields?: { name: string; value: string; inline?: boolean }[] };
+  embed.color = attending.length > 0 ? 0x23a55a : 0x80848e;
   if (embed.fields) {
     embed.fields = embed.fields.map((field) => {
       if (field.name.includes('Booked On')) {
