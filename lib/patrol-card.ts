@@ -27,6 +27,10 @@ export const PATROL_STATE_COLORS = {
 } as const;
 export type PatrolCardState = keyof typeof PATROL_STATE_COLORS;
 
+/** @everyone is only used for the "Server - Organised Patrol" posts. */
+export const isServerOrganisedPatrol = (title: string | null | undefined) =>
+  /server/i.test(title ?? '') && /organi[sz]ed/i.test(title ?? '');
+
 export interface PatrolCardInput extends PatrolEmbedInput {
   state?: PatrolCardState;
   /** Put @everyone in the message (real patrols). Test patrols get a "do not react" notice instead. */
@@ -81,7 +85,7 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
 
   const content = p.isTest
     ? '**Please do not react to this** - this is a test patrol.'
-    : p.mentionEveryone
+    : p.mentionEveryone && isServerOrganisedPatrol(p.title)
       ? '@everyone'
       : undefined;
 

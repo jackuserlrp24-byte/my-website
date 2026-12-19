@@ -4,7 +4,7 @@ import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
 import { daysBetween, isRealDate, londonToday, prettyDate, weekdayInText, weekdayOf } from '@/lib/london-time';
 import { parsePatrolDate } from '@/lib/patrol-cleanup';
 import { buildTimeString } from '@/lib/patrol-embed';
-import { buildPatrolCard } from '@/lib/patrol-card';
+import { buildPatrolV2Message, pingsEveryone } from '@/lib/patrol-v2';
 import { randomPatrolBanner } from '@/lib/patrol-banners';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
@@ -58,7 +58,8 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
   const timeString = buildTimeString(startTime, endTime, closeTime);
-  const card = await buildPatrolCard({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], mentionEveryone: !isTest, isTest });
+  const card = await buildPatrolV2Message({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], isTest });
+  const pings = pingsEveryone({ title, isTest });
 
   let discordMessageId = null;
   let clearNote = '';
@@ -77,12 +78,12 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-      // A normal embed message: @everyone (or the test notice) in `content`, the card in `embeds`, buttons in `components`.
+      // Components V2 message: no `content` / `embeds` allowed. The @everyone is inside the first TextDisplay and only
+      // pings because allowed_mentions lets it (real Server - Organised Patrol posts only).
       body: JSON.stringify({
-        ...(card.content ? { content: card.content } : {}),
-        embeds: card.embeds,
+        flags: card.flags,
         components: card.components,
-        allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
+        allowed_mentions: pings ? { parse: ['everyone'] } : { parse: [] },
       })
     });
     if (res.ok) {

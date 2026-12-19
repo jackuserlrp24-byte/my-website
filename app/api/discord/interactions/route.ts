@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
-import { renderPatrolImage } from '@/lib/patrol-image';
-import { PATROL_PORTAL_URL } from '@/lib/patrol-embed';
+import { buildPatrolV2Message } from '@/lib/patrol-v2';
 import { buildPatrolCard } from '@/lib/patrol-card';
+import { pickDisplayName } from '@/lib/ingame-name';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
@@ -45,66 +45,94 @@ async function runInBackground(work: Promise<unknown>) {
   }
 }
 
-/** Components V2 body: Container > MediaGallery (the card image) + ActionRow (buttons). No content, no embeds. */
-function buildV2Components(filename: string) {
-  return [
-    {
-      type: 17, // Container
-      components: [
-        { type: 12, items: [{ media: { url: `attachment://${filename}` } }] }, // MediaGallery
-        {
-          type: 1,
-          components: [
-            { type: 2, style: 3, label: 'Book On', custom_id: 'patrol_book_on' },
-            { type: 2, style: 4, label: 'Not Attending', custom_id: 'patrol_not_attending' },
-            { type: 2, style: 5, label: 'View Portal', url: PATROL_PORTAL_URL },
-          ],
-        },
-      ],
-    },
-  ];
+const EPHEMERAL = 64;
+
+/** Private reply, only the person who clicked sees it. Allowed after a type-6 deferred update. */
+async function tellUser(appId: string, token: string, content: string) {
+  try {
+    const res = await fetch(`${API}/webhooks/${appId}/${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, flags: EPHEMERAL, allowed_mentions: { parse: [] } }),
+    });
+    if (!res.ok) console.error('Ephemeral follow-up failed:', res.status, await res.text().catch(() => ''));
+  } catch (e) {
+    console.error('Ephemeral follow-up error:', e);
+  }
 }
 
 async function updatePatrolCard(interaction: any) {
   const appId: string = interaction.application_id;
   const token: string = interaction.token;
+  try {
+    await doUpdate(interaction, appId, token);
+  } catch (e) {
+    console.error('Patrol button update crashed:', e);
+    await tellUser(appId, token, "Something went wrong updating the patrol card, so your booking was **not** saved. Please try again.");
+  }
+}
+
+async function doUpdate(interaction: any, appId: string, token: string) {
   const messageId: string | undefined = interaction.message?.id;
   const customId: string = interaction.data.custom_id;
-  const userId: string = interaction.member?.user?.id ?? interaction.user?.id;
-  const name: string =
-    interaction.member?.nick ?? interaction.member?.user?.global_name ?? interaction.member?.user?.username ?? userId;
-  const label = String(name).slice(0, 60); // plain name: mentions do not render in code blocks or images
+
+  // Who clicked: the Discord identity Discord itself puts on the interaction (there is no separate link table).
+  const userId: string | undefined = interaction.member?.user?.id ?? interaction.user?.id;
+  const label = pickDisplayName(interaction.member ?? { user: interaction.user });
+  if (!userId || !label) {
+    console.error('Patrol button: could not work out who clicked', { userId, hasMember: !!interaction.member });
+    await tellUser(appId, token, "I couldn't work out who you are from Discord, so nothing was changed. Please try again, or book on through the portal.");
+    return;
+  }
   const mine = (entry: string) => entry === label;
 
-  // 1) Database update
+  // 1) Find the patrol
   const { data: patrol, error } = await supabase
     .from('patrols')
-    .select('id, title, date, time, description, image_url, attending, unattending')
+    .select('id, title, date, time, description, image_url, status, attending, unattending')
     .eq('discord_message_id', messageId)
     .maybeSingle();
-  if (error || !patrol) {
-    console.error('Patrol lookup failed:', error?.message ?? `no patrol for message ${messageId}`);
+  if (error) {
+    console.error('Patrol lookup failed:', error.message);
+    await tellUser(appId, token, 'I could not load this patrol from the database, so nothing was changed. Please try again in a moment.');
+    return;
+  }
+  if (!patrol) {
+    console.error(`Patrol lookup: no patrol with discord_message_id ${messageId}`);
+    await tellUser(appId, token, "This patrol message isn't linked to a patrol in the portal database (it may have been deleted or re-posted), so nothing was changed. Ask staff to post it again.");
     return;
   }
 
+  // 2) Save the booking. AWAITED, and the roster used to rebuild the card is the row the database sent back,
+  //    so the card can never show something that was not actually saved.
   const attending: string[] = (patrol.attending ?? []).filter((e: string) => !mine(e));
   const unattending: string[] = (patrol.unattending ?? []).filter((e: string) => !mine(e));
   if (customId === 'patrol_book_on') attending.push(label);
   else if (customId === 'patrol_not_attending') unattending.push(label);
   else return;
 
-  const { error: upErr } = await supabase.from('patrols').update({ attending, unattending }).eq('id', patrol.id);
-  if (upErr) {
-    console.error('Patrol attendance update failed:', upErr.message);
+  const { data: saved, error: upErr } = await supabase
+    .from('patrols')
+    .update({ attending, unattending })
+    .eq('id', patrol.id)
+    .select('attending, unattending')
+    .maybeSingle();
+  if (upErr || !saved) {
+    console.error('Patrol attendance update failed:', upErr?.message ?? 'no row returned');
+    await tellUser(appId, token, 'I could not save your response, so the patrol card was **not** changed. Please try again.');
     return;
   }
+  const roster = {
+    attending: (saved.attending ?? []) as string[],
+    unattending: (saved.unattending ?? []) as string[],
+  };
 
+  // 3) Rebuild the card from the saved roster and PATCH @original
   const patchUrl = `${API}/webhooks/${appId}/${token}/messages/@original`;
   const isV2Message = ((interaction.message?.flags ?? 0) & IS_COMPONENTS_V2) === IS_COMPONENTS_V2;
 
   if (!isV2Message) {
-    // Legacy embed message (what postPatrol posts today). Discord will NOT let it switch to Components V2,
-    // so rebuild the embed card with the new names and PATCH that.
+    // Legacy embed message (what postPatrol posts today). Discord will NOT let it switch to Components V2.
     const isTest = /^\[test\]/i.test(patrol.title ?? '');
     const card = await buildPatrolCard({
       title: patrol.title ?? '',
@@ -112,8 +140,8 @@ async function updatePatrolCard(interaction: any) {
       time: patrol.time ?? '',
       description: patrol.description,
       imageUrl: patrol.image_url,
-      attending,
-      unattending,
+      attending: roster.attending,
+      unattending: roster.unattending,
       mentionEveryone: !isTest,
       isTest,
     });
@@ -124,40 +152,31 @@ async function updatePatrolCard(interaction: any) {
     });
     if (res.status !== 200) {
       console.error('Discord rejected patrol embed PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
+      await tellUser(appId, token, 'Your response was saved, but Discord would not update the card. Staff can see it in the portal.');
     }
     return;
   }
 
-  // 2) Components V2 image card: render the image
-  const png = await renderPatrolImage({
+  // Components V2 card: rebuilt from the saved roster. No content, no embeds; flag 32768 kept; edits never re-ping.
+  const msg = await buildPatrolV2Message({
     title: patrol.title ?? '',
     date: patrol.date ?? '',
     time: patrol.time ?? '',
     description: patrol.description,
     imageUrl: patrol.image_url,
-    attending,
-    unattending,
+    attending: roster.attending,
+    unattending: roster.unattending,
+    isTest: /^\[test\]/i.test(patrol.title ?? ''),
+    cancelled: /cancel/i.test(patrol.status ?? ''),
   });
-
-  // 3) PATCH @original. One unique filename, used for BOTH the uploaded file and the MediaGallery URL,
-  //    so Discord's CDN can never serve a cached copy of the old image.
-  const filename = `patrol-${Date.now()}.png`;
-  const payload = {
-    flags: IS_COMPONENTS_V2, // keep Components V2; never send content or embeds
-    attachments: [], // drop the old attachment(s)
-    components: buildV2Components(filename),
-    allowed_mentions: { parse: [] },
-  };
-
-  const form = new FormData();
-  form.append('payload_json', JSON.stringify(payload));
-  // .slice().buffer copies into a plain ArrayBuffer (a Uint8Array may be backed by a SharedArrayBuffer, which BlobPart rejects)
-  const blob = new Blob([png.slice().buffer], { type: 'image/png' });
-  form.append('files[0]', blob, filename);
-
-  const res = await fetch(patchUrl, { method: 'PATCH', body: form });
+  const res = await fetch(patchUrl, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ flags: msg.flags, components: msg.components, allowed_mentions: { parse: [] } }),
+  });
   if (res.status !== 200) {
     console.error('Discord rejected patrol card PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
+    await tellUser(appId, token, 'Your response was saved, but Discord would not update the card. Staff can see it in the portal.');
   }
 }
 
