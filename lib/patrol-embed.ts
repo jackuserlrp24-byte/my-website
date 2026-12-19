@@ -45,6 +45,14 @@ export interface PatrolEmbedInput {
   timestamp?: string;
 }
 
+/**
+ * Discord embeds cannot draw a box around a field, so each field's text is put in a code block: that gives the dark
+ * rounded box seen in the design. Set PATROL_BOXED_FIELDS=off to go back to plain text.
+ */
+const BOXED = (process.env.PATROL_BOXED_FIELDS ?? 'on').toLowerCase() !== 'off';
+const box = (text: string) => (BOXED ? `\`\`\`\n${text}\n\`\`\`` : text);
+const BOX_OVERHEAD = BOXED ? 8 : 0;
+
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const isHHMM = (v: string) => /^\d{1,2}:\d{2}$/.test(v);
@@ -76,17 +84,17 @@ function listField(label: string, icon: string, names: string[], empty: string) 
   const lines = names.map((n) => `• ${n}`);
   let value = lines.join('\n');
   if (!lines.length) value = empty;
-  else if (value.length > 1024) {
+  else if (value.length > 1024 - BOX_OVERHEAD) {
     let shown = 0;
     let out = '';
     for (const l of lines) {
-      if ((out + l + '\n').length > 980) break;
+      if ((out + l + '\n').length > 960 - BOX_OVERHEAD) break;
       out += l + '\n';
       shown++;
     }
     value = `${out}…and ${lines.length - shown} more`;
   }
-  return { name: withIcon(icon, `${label} (${names.length})`), value, inline: true };
+  return { name: withIcon(icon, `${label} (${names.length})`), value: box(value), inline: true };
 }
 
 export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
@@ -99,9 +107,9 @@ export function buildPatrolEmbed(p: PatrolEmbedInput, icons: PatrolIcons) {
     description: withIcon(icons.calendar, p.description?.trim() || 'No additional details provided.'),
     color: PATROL_COLORS[p.state ?? 'open'],
     fields: [
-      { name: 'Patrol Starts', value: when(start), inline: true },
-      { name: 'Patrol Ends', value: when(end), inline: true },
-      { name: 'Bookings Close', value: when(close || minusMinutes(start ?? '', 30)), inline: true },
+      { name: 'Patrol Starts', value: box(when(start)), inline: true },
+      { name: 'Patrol Ends', value: box(when(end)), inline: true },
+      { name: 'Bookings Close', value: box(when(close || minusMinutes(start ?? '', 30))), inline: true },
       listField('Booked On', icons.booked, p.attending ?? [], 'No one booked on yet.'),
       listField('Not Attending', icons.absent, p.unattending ?? [], 'No one marked absent.'),
     ],
