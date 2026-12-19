@@ -3,27 +3,11 @@ import { getPatrolIcons, withIcon, type PatrolIcons } from '@/lib/patrol-icons';
 import { resolveBannerUrl } from '@/lib/patrol-banners';
 import { buildPatrolCard, isServerOrganisedPatrol } from '@/lib/patrol-card';
 
-/**
- * The patrol announcement as a Discord Components V2 message (flag 32768).
- *
- * Discord does NOT allow a Container inside a Container (its component reference calls Container a top-level layout
- * component; it may only hold action rows, sections, text displays, media galleries, separators and files, max 10
- * children). Two valid layouts, picked with the PATROL_V2_LAYOUT env var:
- *
- *   "single" (default)  ONE parent Container (accent = state colour) holding, divided by separators:
- *                       header (@everyone / title / description) | schedule | Booked On | Not Attending | banner + footer
- *                       then the ActionRow [Book On] [Not Attending] [View Portal] under the card.
- *   "boxes"             sibling top-level Containers: header (accent), schedule box, Booked On box, Not Attending box,
- *                       banner + footer (accent), then the ActionRow.
- *
- * A V2 message cannot have `content` or `embeds`, so the @everyone lives in the first TextDisplay and the ping is
- * allowed through `allowed_mentions`. Edits must send allowed_mentions: { parse: [] } so they never re-ping.
- */
 export const IS_COMPONENTS_V2 = 1 << 15; // 32768
 
 export const PATROL_V2_COLORS = {
-  open: 0x80848e, // grey: nobody booked on yet
-  booked: 0x23a55a, // green: people are booked on
+  open: 0x80848e,      // grey: nobody booked on yet
+  booked: 0x23a55a,    // green: people are booked on
   cancelled: 0xda373c, // red: cancelled
 } as const;
 
@@ -45,7 +29,7 @@ export interface PatrolV2Input {
 export const pingsEveryone = (p: { title?: string | null; isTest?: boolean }) =>
   !p.isTest && isServerOrganisedPatrol(p.title);
 
-const MAX_NAMES = 15; // per roster box (a message may hold 4000 characters of text in total)
+const MAX_NAMES = 15;
 const esc = (s: string) => s.replace(/([*_~`|>\\])/g, '\\$1');
 const text = (content: string) => ({ type: 10, content });
 const box = (content: string) => ({ type: 17, components: [text(content)] });
@@ -92,8 +76,8 @@ export function buildPatrolV2(p: PatrolV2Input, icons: PatrolIcons) {
     ],
   };
 
-  const layout = (process.env.PATROL_V2_LAYOUT ?? 'single').toLowerCase() === 'boxes' ? 'boxes' : 'single';
-  const divider = { type: 14, divider: true, spacing: 1 }; // Separator
+  const layout = (process.env.PATROL_V2_LAYOUT ?? 'boxes').toLowerCase() === 'single' ? 'single' : 'boxes';
+  const divider = { type: 14, divider: true, spacing: 1 };
 
   const components =
     layout === 'boxes'
@@ -109,7 +93,6 @@ export function buildPatrolV2(p: PatrolV2Input, icons: PatrolIcons) {
           {
             type: 17,
             accent_color: accent,
-            // 9 children at most (limit is 10)
             components: [
               text(headText),
               divider,
@@ -134,14 +117,13 @@ export async function buildPatrolV2Message(p: PatrolV2Input) {
 }
 
 /**
- * Edits a posted patrol message from the portal side (not from a button click). Patrols posted before this change are
- * still legacy embed messages, which Discord cannot convert to Components V2, so it looks at the message's flags first.
+ * Edits a posted patrol message from the portal side (not from a button click).
  */
 export async function editPatrolMessage(channelId: string, messageId: string, input: PatrolV2Input): Promise<boolean> {
   const token = process.env.DISCORD_BOT_TOKEN;
   if (!token) return false;
   const headers = { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' };
-  const url = `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`;
+  const url = `https://discord.com{channelId}/messages/${messageId}`;
 
   let isV2 = true;
   const cur = await fetch(url, { headers });
