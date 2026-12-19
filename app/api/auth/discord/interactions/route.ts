@@ -333,14 +333,35 @@ async function computePatrol(body: Interaction, customId: string, userNameLookup
     return { error: 'Could not save that. Please try again.' };
   }
 
-  const bookedOnList = attending.length > 0 ? attending.map((n: string) => `\u2022 ${n}`).join('\n') : 'No personnel booked on yet.';
-  const notAttendingList = unattending.length > 0 ? unattending.map((n: string) => `\u2022 ${n}`).join('\n') : 'No personnel marked absent.';
+  // The roster fields are code blocks (that is the dark "box"), and their names start with a custom icon,
+  // e.g. "<:booked:123> Booked On (0)". So match with includes() (NOT startsWith) and keep the icon prefix.
+  const MAX_NAMES = 20;
+  const fence = (text: string) => '```\n' + text + '\n```';
+  const rosterBody = (names: string[], empty: string) => {
+    if (!names.length) return fence(empty);
+    const lines: string[] = [];
+    let size = 0;
+    for (const n of names.slice(0, MAX_NAMES)) {
+      const line = `\u2022 ${n}`.slice(0, 60);
+      if (size + line.length + 1 > 900) break;
+      lines.push(line);
+      size += line.length + 1;
+    }
+    if (lines.length < names.length) lines.push(`\u2026and ${names.length - lines.length} more`);
+    return fence(lines.join('\n'));
+  };
+  const withCount = (name: string, label: string, count: number) =>
+    name.replace(new RegExp(`${label}\\s*\\(\\d+\\)`), `${label} (${count})`);
 
   const embed = (body.message?.embeds?.[0] || {}) as { fields?: { name: string; value: string; inline?: boolean }[] };
   if (embed.fields) {
     embed.fields = embed.fields.map((field) => {
-      if (field.name.startsWith('Booked On')) return { name: `Booked On (${attending.length})`, value: bookedOnList, inline: true };
-      if (field.name.startsWith('Not Attending')) return { name: `Not Attending (${unattending.length})`, value: notAttendingList, inline: true };
+      if (field.name.includes('Booked On')) {
+        return { name: withCount(field.name, 'Booked On', attending.length), value: rosterBody(attending, 'No one booked on yet.'), inline: true };
+      }
+      if (field.name.includes('Not Attending')) {
+        return { name: withCount(field.name, 'Not Attending', unattending.length), value: rosterBody(unattending, 'No one marked absent.'), inline: true };
+      }
       return field;
     });
   }
