@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { editPatrolMessage } from '@/lib/patrol-v2';
+import { buildPatrolCard } from '@/lib/patrol-card';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -30,13 +30,15 @@ export async function POST(request: Request) {
 
     const { data: patrol } = await supabase
       .from('patrols')
-      .select('discord_message_id, title, date, time, description, image_url, status')
+      .select('discord_message_id, title, date, time, description, image_url')
       .eq('id', patrolId)
       .maybeSingle();
 
     if (patrol?.discord_message_id && DISCORD_BOT_TOKEN) {
-      // Rebuild the whole card from the saved patrol. Edits never re-ping @everyone.
-      await editPatrolMessage(TARGET_CHANNEL_ID, patrol.discord_message_id, {
+      // Rebuild the whole card from the saved patrol and PATCH it. allowed_mentions stops the @everyone in the
+      // message from pinging again.
+      const isTest = /^\[test\]/i.test(patrol.title ?? '');
+      const card = await buildPatrolCard({
         title: patrol.title ?? '',
         date: patrol.date ?? '',
         time: patrol.time ?? '',
@@ -44,9 +46,16 @@ export async function POST(request: Request) {
         imageUrl: patrol.image_url,
         attending,
         unattending,
-        isTest: /^\[test\]/i.test(patrol.title ?? ''),
-        cancelled: /cancel/i.test(patrol.status ?? ''),
+        mentionEveryone: !isTest,
+        isTest,
       });
+
+      const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages/${patrol.discord_message_id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...(card.content ? { content: card.content } : {}), embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } }),
+      });
+      if (!res.ok) console.error('Patrol card update failed:', res.status, await res.text().catch(() => ''));
     }
 
     return NextResponse.json({ success: true });

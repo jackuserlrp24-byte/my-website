@@ -51,7 +51,7 @@ export interface PatrolEmbedInput {
  * inside code blocks, so the Booked On / Not Attending headings have no icon in this mode.
  * Set PATROL_BOXED_FIELDS=off for plain fields instead (heading above, with its icon).
  */
-const BOXED = (process.env.PATROL_BOXED_FIELDS ?? 'off').toLowerCase() !== 'off';
+const BOXED = (process.env.PATROL_BOXED_FIELDS ?? 'on').toLowerCase() !== 'off';
 const BLANK = '\u200b';
 const fence = (text: string) => `\`\`\`\n${text}\n\`\`\``;
 const BOX_OVERHEAD = 8;

@@ -1,12 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
-import { buildPatrolV2Message } from '@/lib/patrol-v2';
+import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { buildPatrolCard } from '@/lib/patrol-card';
 import { pickDisplayName } from '@/lib/ingame-name';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 const API = 'https://discord.com/api/v10';
-const IS_COMPONENTS_V2 = 32768; // 1 << 15
 
 // Interaction types / callback types
 const PING = 1;
@@ -19,29 +18,39 @@ const json = (body: unknown, status = 200) =>
 
 const hexToBytes = (hex: string) => Uint8Array.from(hex.match(/.{1,2}/g)!.map((b) => parseInt(b, 16)));
 
+// Web Crypto (crypto.subtle) Ed25519 verify: native in Workers, well under 5ms. The public key is imported once
+// per isolate and reused, so a click only pays for the verify itself.
+let publicKey: Promise<CryptoKey> | null = null;
+const getPublicKey = (pub: string) =>
+  (publicKey ??= crypto.subtle.importKey('raw', hexToBytes(pub), { name: 'Ed25519' }, false, ['verify']).catch((e) => {
+    publicKey = null; // do not cache a failure
+    throw e;
+  }));
+
 async function verifyDiscordRequest(req: Request, rawBody: string): Promise<boolean> {
   const sig = req.headers.get('x-signature-ed25519');
   const ts = req.headers.get('x-signature-timestamp');
   const pub = process.env.DISCORD_PUBLIC_KEY;
   if (!sig || !ts || !pub) return false;
   try {
-    const key = await crypto.subtle.importKey('raw', hexToBytes(pub), { name: 'Ed25519' }, false, ['verify']);
-    return await crypto.subtle.verify('Ed25519', key, hexToBytes(sig), new TextEncoder().encode(ts + rawBody));
+    return await crypto.subtle.verify('Ed25519', await getPublicKey(pub), hexToBytes(sig), new TextEncoder().encode(ts + rawBody));
   } catch (e) {
     console.error('Signature verification error:', e);
     return false;
   }
 }
 
-/** Run work after the response is sent. Cloudflare Workers: ctx.waitUntil (via OpenNext). */
-async function runInBackground(work: Promise<unknown>) {
+/**
+ * Keep the Worker alive until `work` finishes, AFTER the HTTP response has gone out (ctx.waitUntil, via OpenNext).
+ * Synchronous on purpose: nothing here is awaited before the caller returns its response.
+ */
+function runInBackground(work: Promise<unknown>) {
   const safe = work.catch((e) => console.error('Patrol interaction background job failed:', e));
   try {
-    const { getCloudflareContext } = await import('@opennextjs/cloudflare');
     getCloudflareContext().ctx.waitUntil(safe);
-  } catch {
-    // Not on Workers (local dev): just let the promise run.
-    void safe;
+  } catch (e) {
+    // Not running on Workers (e.g. local `next dev` without the Cloudflare dev shim): let the promise run on its own.
+    console.error('waitUntil unavailable, running without it:', e);
   }
 }
 
@@ -89,7 +98,7 @@ async function doUpdate(interaction: any, appId: string, token: string) {
   // 1) Find the patrol
   const { data: patrol, error } = await supabase
     .from('patrols')
-    .select('id, title, date, time, description, image_url, status, attending, unattending')
+    .select('id, title, date, time, description, image_url, attending, unattending')
     .eq('discord_message_id', messageId)
     .maybeSingle();
   if (error) {
@@ -127,38 +136,10 @@ async function doUpdate(interaction: any, appId: string, token: string) {
     unattending: (saved.unattending ?? []) as string[],
   };
 
-  // 3) Rebuild the card from the saved roster and PATCH @original
+  // 3) Rebuild the embed card from the saved roster and PATCH @original (never re-pings @everyone)
   const patchUrl = `${API}/webhooks/${appId}/${token}/messages/@original`;
-  const isV2Message = ((interaction.message?.flags ?? 0) & IS_COMPONENTS_V2) === IS_COMPONENTS_V2;
-
-  if (!isV2Message) {
-    // Legacy embed message (what postPatrol posts today). Discord will NOT let it switch to Components V2.
-    const isTest = /^\[test\]/i.test(patrol.title ?? '');
-    const card = await buildPatrolCard({
-      title: patrol.title ?? '',
-      date: patrol.date ?? '',
-      time: patrol.time ?? '',
-      description: patrol.description,
-      imageUrl: patrol.image_url,
-      attending: roster.attending,
-      unattending: roster.unattending,
-      mentionEveryone: !isTest,
-      isTest,
-    });
-    const res = await fetch(patchUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } }),
-    });
-    if (res.status !== 200) {
-      console.error('Discord rejected patrol embed PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
-      await tellUser(appId, token, 'Your response was saved, but Discord would not update the card. Staff can see it in the portal.');
-    }
-    return;
-  }
-
-  // Components V2 card: rebuilt from the saved roster. No content, no embeds; flag 32768 kept; edits never re-ping.
-  const msg = await buildPatrolV2Message({
+  const isTest = /^\[test\]/i.test(patrol.title ?? '');
+  const card = await buildPatrolCard({
     title: patrol.title ?? '',
     date: patrol.date ?? '',
     time: patrol.time ?? '',
@@ -166,16 +147,16 @@ async function doUpdate(interaction: any, appId: string, token: string) {
     imageUrl: patrol.image_url,
     attending: roster.attending,
     unattending: roster.unattending,
-    isTest: /^\[test\]/i.test(patrol.title ?? ''),
-    cancelled: /cancel/i.test(patrol.status ?? ''),
+    mentionEveryone: !isTest,
+    isTest,
   });
   const res = await fetch(patchUrl, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ flags: msg.flags, components: msg.components, allowed_mentions: { parse: [] } }),
+    body: JSON.stringify({ embeds: card.embeds, components: card.components, allowed_mentions: { parse: [] } }),
   });
   if (res.status !== 200) {
-    console.error('Discord rejected patrol card PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
+    console.error('Discord rejected patrol embed PATCH:', res.status, await res.text().catch(() => '<unreadable body>'));
     await tellUser(appId, token, 'Your response was saved, but Discord would not update the card. Staff can see it in the portal.');
   }
 }
@@ -190,10 +171,11 @@ export async function POST(request: Request) {
   if (interaction.type === MESSAGE_COMPONENT) {
     const id = interaction.data?.custom_id;
     if (id === 'patrol_book_on' || id === 'patrol_not_attending') {
-      // Rule 1: do the slow work AFTER responding, and respond with type 6 right now.
-      await runInBackground(updatePatrolCard(interaction));
-      return json({ type: DEFERRED_UPDATE_MESSAGE });
+      // All the slow work (database, Discord PATCH) starts here but is NOT awaited: waitUntil keeps the Worker alive
+      // after the response below is sent, so Discord gets { type: 6 } immediately.
+      runInBackground(updatePatrolCard(interaction));
     }
+    return json({ type: DEFERRED_UPDATE_MESSAGE });
   }
-  return json({ type: DEFERRED_UPDATE_MESSAGE });
+  return new Response('Unhandled interaction type', { status: 400 });
 }

@@ -1,10 +1,10 @@
 import { revalidatePath } from 'next/cache';
 import { supabaseAdmin } from '@/lib/portal';
-import { clearChannelMessages, deleteMessageChecked } from '@/lib/discord';
+import { clearChannelMessages, deleteMessage, deleteMessageChecked, postMessage } from '@/lib/discord';
 import { daysBetween, isRealDate, londonToday, prettyDate, weekdayInText, weekdayOf } from '@/lib/london-time';
 import { parsePatrolDate } from '@/lib/patrol-cleanup';
 import { buildTimeString } from '@/lib/patrol-embed';
-import { buildPatrolV2Message, pingsEveryone } from '@/lib/patrol-v2';
+import { buildPatrolCard } from '@/lib/patrol-card';
 import { randomPatrolBanner } from '@/lib/patrol-banners';
 
 const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
@@ -58,8 +58,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
 
   const closeTime = String(formData.get('closeTime') ?? '').trim(); // optional "bookings close" time; defaults to 30 min before the start
   const timeString = buildTimeString(startTime, endTime, closeTime);
-  const card = await buildPatrolV2Message({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], isTest });
-  const pings = pingsEveryone({ title, isTest });
+  const card = await buildPatrolCard({ title, date, iso, time: timeString, description, imageUrl, attending: [], unattending: [], mentionEveryone: !isTest, isTest });
 
   let discordMessageId = null;
   let clearNote = '';
@@ -78,17 +77,24 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
     const res = await fetch(`https://discord.com/api/v10/channels/${TARGET_CHANNEL_ID}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-      // Components V2 message: no `content` / `embeds` allowed. The @everyone is inside the first TextDisplay and only
-      // pings because allowed_mentions lets it (real Server - Organised Patrol posts only).
+      // A normal embed message: @everyone (Server - Organised Patrol only) or the test notice in `content`, the card in
+      // `embeds`, buttons in `components`.
       body: JSON.stringify({
-        flags: card.flags,
+        ...(card.content ? { content: card.content } : {}),
+        embeds: card.embeds,
         components: card.components,
-        allowed_mentions: pings ? { parse: ['everyone'] } : { parse: [] },
+        allowed_mentions: { parse: [] }, // embed text never pings
       })
     });
     if (res.ok) {
       const msgData = await res.json();
       discordMessageId = msgData.id;
+      // The @everyone inside the embed is display only. To actually notify people, send a bare @everyone and delete it
+      // straight away (nothing is left in the channel). Set PATROL_PING=off to skip it.
+      if (card.pingEveryone && (process.env.PATROL_PING ?? 'on').toLowerCase() !== 'off') {
+        const pingId = await postMessage(TARGET_CHANNEL_ID, { content: '@everyone', allowed_mentions: { parse: ['everyone'] } });
+        if (pingId) await deleteMessage(TARGET_CHANNEL_ID, pingId);
+      }
     } else {
       console.error('Patrol post failed:', res.status, await res.text().catch(() => ''));
     }
