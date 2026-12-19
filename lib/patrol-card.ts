@@ -88,13 +88,13 @@ export function buildPatrolCardWith(p: PatrolCardInput, icons: PatrolIcons) {
     embed.image = { url: banner };
   }
 
-  const content = p.isTest
-    ? 'Please do not react to this - this is a test patrol.'
-    : shouldMentionEveryone
-      ? '@everyone'
-      : undefined;
+  // @everyone is shown inside the card; the real ping is sent separately by postPatrol (see pingEveryone), so
+  // `content` is only the test notice. This avoids @everyone appearing twice.
+  const content = p.isTest ? 'Please do not react to this - this is a test patrol.' : undefined;
 
   return {
+    /** True when this post should notify @everyone (the caller sends the actual ping). */
+    pingEveryone: shouldMentionEveryone,
     ...(content ? { content } : {}),
     allowed_mentions: {
       parse: shouldMentionEveryone ? ['everyone'] : [],
