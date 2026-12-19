@@ -75,7 +75,7 @@ export async function postPatrol(formData: FormData): Promise<{ ok: boolean; mes
       method: 'POST',
       headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...(isTest ? { allowed_mentions: { parse: [] } } : { content: '@everyone' }),
+        ...(isTest ? { content: '**Please do not react to this** - this is a test patrol.', allowed_mentions: { parse: [] } } : { content: '@everyone' }),
         embeds: message.embeds,
         components: message.components
       })
