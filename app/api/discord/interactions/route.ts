@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { buildPatrolCard } from '@/lib/patrol-card';
 import { pickDisplayName } from '@/lib/ingame-name';
+import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
@@ -170,6 +171,11 @@ export async function POST(request: Request) {
 
   if (interaction.type === MESSAGE_COMPONENT) {
     const id = interaction.data?.custom_id;
+    if (isLoaButton(id)) {
+      // End / Cancel LOA button on the bot's DM: answer Discord now, do the work after (same pattern as the patrol buttons).
+      runInBackground(runLoaEnd(interaction));
+      return json({ type: DEFERRED_UPDATE_MESSAGE });
+    }
     if (id === 'patrol_book_on' || id === 'patrol_not_attending') {
       // All the slow work (database, Discord PATCH) starts here but is NOT awaited: waitUntil keeps the Worker alive
       // after the response below is sent, so Discord gets { type: 6 } immediately.

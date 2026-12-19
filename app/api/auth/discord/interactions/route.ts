@@ -8,6 +8,7 @@ import { reviewAppeal } from '@/lib/appeals';
 import { cantMakeRow, leftPickerComponents, roleRequestPayload, trainingDmPayload, trainingPayload } from '@/lib/embeds';
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
 import { CIV_APPLY_PREFIX, civApplyWelcomePayload } from '@/lib/civ-application';
+import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
 import type { Division } from '@/lib/portal-types';
 import type { Training } from '@/lib/portal-types';
 
@@ -356,7 +357,7 @@ async function computePatrol(body: Interaction, customId: string, userNameLookup
     name.replace(new RegExp(`${label}\\s*\\(\\d+\\)`), `${label} (${count})`);
 
   const embed = (body.message?.embeds?.[0] || {}) as { color?: number; fields?: { name: string; value: string; inline?: boolean }[] };
-  embed.color = attending.length > 0 ? 0x23a55a : 0x80848e;
+  embed.color = 0x23a55a; // always green - the side bar never changes colour
   if (embed.fields) {
     embed.fields = embed.fields.map((field) => {
       if (field.name.includes('Booked On')) {
@@ -432,6 +433,13 @@ export async function POST(request: Request) {
       }
       if (customId?.startsWith('training_left_')) {
         return handleTrainingLeft(body, customId);
+      }
+      if (isLoaButton(customId)) {
+        // End / Cancel LOA button on the bot's DM: answer Discord now, finish in the background.
+        defer(async () => {
+          await runLoaEnd(body);
+        });
+        return NextResponse.json({ type: 6 });
       }
       const BUTTON_IDS = ['patrol_book_on', 'patrol_not_attending', 'training_attend', 'training_book_on', 'training_not_attending', 'training_cant_make_it'];
       if (!customId || !(BUTTON_IDS.includes(customId) || customId.startsWith('training_cant_make_it:'))) {

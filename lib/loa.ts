@@ -18,6 +18,7 @@ export interface LoaRequest {
   nickname_changed: boolean;
   created_at: string;
   ended_at: string | null;
+  end_reminded_at?: string | null; // set once the "ends today" DM has been sent (supabase/loa-dm.sql)
 }
 
 export const LOA_TAG = ' [LOA]';
@@ -128,8 +129,16 @@ async function logLoa(kind: 'approved' | 'declined' | 'ended', row: LoaRequest, 
   });
 }
 
-async function dmLoa(row: LoaRequest, title: string, text: string, kind: 'approved' | 'declined' | 'ended') {
-  await sendDm(row.discord_id, { embeds: [{ title, description: text, color: COLOUR[kind] }] });
+/** The button on LOA DMs. Handled by lib/loa-dm.ts (custom_id "loa_end:<id>"). */
+const endButton = (row: LoaRequest) => [
+  { type: 1, components: [{ type: 2, style: 4, label: row.status === 'approved' ? 'Cancel LOA' : 'End LOA now', custom_id: `loa_end:${row.id}` }] },
+];
+
+async function dmLoa(row: LoaRequest, title: string, text: string, kind: 'approved' | 'declined' | 'ended', withButton = false) {
+  await sendDm(row.discord_id, {
+    embeds: [{ title, description: text, color: COLOUR[kind] }],
+    ...(withButton ? { components: endButton(row) } : {}),
+  });
 }
 
 // ---------- Submit ----------
@@ -191,7 +200,7 @@ export async function submitLoa(user: PortalUser, input: LoaInput): Promise<{ ok
     lines: [`**${user.name}** is on leave. The portal checked and authorised it.`, nickLine],
     nickname: row.applied_nick ?? undefined,
   });
-  await dmLoa(row, 'Your LOA was approved', `${row.start_date} → ${row.end_date}.\n${nickLine}\n\nYour name goes back to normal automatically when it ends.`, 'approved');
+  await dmLoa(row, 'Your LOA was approved', `${row.start_date} → ${row.end_date}.\n${nickLine}\n\nBack early? Press the button below, or end it on the portal (Command > Leave of Absence). Otherwise it ends by itself and your name goes back to normal. I'll DM you on your last day and when it's over.`, 'approved', true);
 
   return { ok: true, message: `LOA approved (${row.start_date} → ${row.end_date}). ${nickLine}` };
 }
@@ -219,9 +228,26 @@ export async function syncLoas(): Promise<void> {
   // 2. End
   const { data: over } = await supabaseAdmin.from('loa_requests').select('*').eq('status', 'active').lt('end_date', today);
   for (const r of (over ?? []) as LoaRequest[]) await finishLoa(r, 'ended', 'LOA ended', `<@${r.discord_id}>'s leave has finished.`);
+
+  // 3. Last-day reminder (once per LOA). Needs the end_reminded_at column: run supabase/loa-dm.sql.
+  try {
+    const { data: last, error } = await supabaseAdmin.from('loa_requests').select('*').eq('status', 'active').eq('end_date', today).is('end_reminded_at', null);
+    if (error) {
+      console.error('LOA reminder query failed (run supabase/loa-dm.sql?):', error.message);
+    } else {
+      for (const r of (last ?? []) as LoaRequest[]) {
+        // Claim first so two syncs can't both send it.
+        const { data: claimed } = await supabaseAdmin.from('loa_requests').update({ end_reminded_at: new Date().toISOString() }).eq('id', r.id).is('end_reminded_at', null).select('*').maybeSingle();
+        if (!claimed) continue;
+        await dmLoa(claimed as LoaRequest, 'Your LOA ends today', `Your leave (${r.start_date} → ${r.end_date}) finishes at the end of today. Back already? Press the button. Otherwise it ends by itself and I'll let you know.`, 'approved', true);
+      }
+    }
+  } catch (e) {
+    console.error('LOA reminder step failed:', e);
+  }
 }
 
-async function finishLoa(r: LoaRequest, status: 'ended' | 'cancelled', title: string, line: string) {
+async function finishLoa(r: LoaRequest, status: 'ended' | 'cancelled', title: string, line: string, notify = true) {
   const { data: claimed } = await supabaseAdmin
     .from('loa_requests')
     .update({ status, ended_at: new Date().toISOString() })
@@ -229,12 +255,16 @@ async function finishLoa(r: LoaRequest, status: 'ended' | 'cancelled', title: st
     .in('status', ['active', 'approved'])
     .select('*')
     .maybeSingle();
-  if (!claimed) return;
+  if (!claimed) return false;
 
   const restored = await restoreNickname(r);
   const nickLine = restored === true ? 'Discord name restored.' : restored === false ? 'Could not restore the Discord name - please remove [LOA] manually.' : 'Discord name left as it is.';
   await logLoa('ended', r, { title, lines: [line, nickLine] });
-  await dmLoa(r, title, `${nickLine}`, 'ended');
+  if (notify) {
+    const intro = status === 'cancelled' ? 'Your LOA has been ended. Welcome back!' : `Your LOA (${r.start_date} → ${r.end_date}) is over. Welcome back!`;
+    await dmLoa(r, title, `${intro}\n${nickLine}`, 'ended');
+  }
+  return true;
 }
 
 /** Member (or management) ends their LOA early. */
@@ -246,4 +276,18 @@ export async function endLoaEarly(user: PortalUser, id: string): Promise<{ ok: b
   if (r.status !== 'active' && r.status !== 'approved') return { ok: false, message: 'This LOA is not running.' };
   await finishLoa(r, 'cancelled', 'LOA ended early', `<@${r.discord_id}> is back from leave early.`);
   return { ok: true, message: 'LOA ended. Welcome back.' };
+}
+
+/** Ends (or cancels) a LOA from the button in the bot's DM. Only the person it belongs to can do this. */
+export async function endLoaFromDiscord(discordId: string, id: string): Promise<{ ok: boolean; message: string }> {
+  const { data } = await supabaseAdmin.from('loa_requests').select('*').eq('id', id).maybeSingle();
+  if (!data) return { ok: false, message: 'That LOA no longer exists.' };
+  const r = data as LoaRequest;
+  if (r.discord_id !== discordId) return { ok: false, message: 'That LOA is not yours.' };
+  if (r.status === 'ended' || r.status === 'cancelled') return { ok: false, message: 'This LOA has already ended.' };
+  if (r.status !== 'active' && r.status !== 'approved') return { ok: false, message: 'This LOA is not running.' };
+  // notify=false: the DM that had the button is edited to say it ended, so no second DM.
+  const done = await finishLoa(r, 'cancelled', 'LOA ended early', `<@${r.discord_id}> is back from leave early (ended from the Discord DM).`, false);
+  if (!done) return { ok: false, message: 'This LOA has already ended.' };
+  return { ok: true, message: 'Your LOA has ended. Welcome back!' };
 }
