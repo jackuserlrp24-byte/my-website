@@ -3,6 +3,7 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { buildPatrolCard } from '@/lib/patrol-card';
 import { pickDisplayName } from '@/lib/ingame-name';
 import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
+import { handleStaffLoaInteraction, isStaffLoaEndButton, runStaffLoaEnd } from '@/lib/staff-loa-interactions';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
@@ -171,6 +172,15 @@ export async function POST(request: Request) {
 
   if (interaction.type === MESSAGE_COMPONENT) {
     const id = interaction.data?.custom_id;
+    if (isStaffLoaEndButton(id)) {
+      runInBackground(runStaffLoaEnd(interaction));
+      return json({ type: DEFERRED_UPDATE_MESSAGE });
+    }
+    if (typeof id === 'string' && id.startsWith('staffloa:')) {
+      // Accept / Decline on a staff LOA request (also DMs the member the outcome).
+      const staffLoa = await handleStaffLoaInteraction(interaction, runInBackground);
+      if (staffLoa) return json(staffLoa);
+    }
     if (isLoaButton(id)) {
       // End / Cancel LOA button on the bot's DM: answer Discord now, do the work after (same pattern as the patrol buttons).
       runInBackground(runLoaEnd(interaction));

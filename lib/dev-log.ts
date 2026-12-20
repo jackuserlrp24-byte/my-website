@@ -41,3 +41,6 @@ export async function reportError(where: string, err: unknown, extra?: Record<st
     console.error('reportError failed:', e);
   }
 }
+
+/** Private channel for the Developer panel's Test lab (UIs, staff LOA, Met LOA, patrol reminders). */
+export const DEV_TEST_CHANNEL_ID = process.env.PORTAL_DEV_TEST_CHANNEL_ID || '1584227396716863559';

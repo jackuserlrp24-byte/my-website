@@ -9,6 +9,7 @@ import { cantMakeRow, leftPickerComponents, roleRequestPayload, trainingDmPayloa
 import { bookOnTraining, cantMakeTraining } from '@/lib/training-attend';
 import { CIV_APPLY_PREFIX, civApplyWelcomePayload } from '@/lib/civ-application';
 import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
+import { handleStaffLoaInteraction, isStaffLoaEndButton, runStaffLoaEnd } from '@/lib/staff-loa-interactions';
 import { bookingsClosed } from '@/lib/patrol-embed';
 import { closePatrolBookings } from '@/lib/patrol-close';
 import type { Division } from '@/lib/portal-types';
@@ -447,6 +448,17 @@ export async function POST(request: Request) {
       }
       if (customId?.startsWith('training_left_')) {
         return handleTrainingLeft(body, customId);
+      }
+      if (isStaffLoaEndButton(customId)) {
+        defer(async () => {
+          await runStaffLoaEnd(body);
+        });
+        return NextResponse.json({ type: 6 });
+      }
+      if (customId?.startsWith('staffloa:')) {
+        // Accept / Decline on a staff LOA request (also DMs the member the outcome).
+        const staffLoa = await handleStaffLoaInteraction(body, (work) => defer(async () => { await work; }));
+        if (staffLoa) return NextResponse.json(staffLoa);
       }
       if (isLoaButton(customId)) {
         // End / Cancel LOA button on the bot's DM: answer Discord now, finish in the background.

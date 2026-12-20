@@ -13,6 +13,7 @@ import {
   roleMentions,
 } from '@/lib/staff-loa';
 import { setLoaNickname } from '@/lib/staff-loa-discord';
+import { dmStaffLoa } from '@/lib/staff-loa-interactions';
 import type { ActionResult } from '@/lib/portal-types';
 
 const fail = (message: string): ActionResult => ({ ok: false, message });
@@ -58,7 +59,7 @@ export async function requestStaffLoa(formData: FormData): Promise<ActionResult>
   const status = auto ? '✅ Approved automatically (personal reason)' : '⏳ Waiting for command to accept';
 
   const embedFor = (divisionLabel: string) => ({
-    title: 'STAFF LOA REQUEST',
+    title: `${divisionLabel.toUpperCase()} LOA REQUEST`, // e.g. "LAS COMMAND LOA REQUEST"
     color: auto ? GREEN : BLURPLE,
     fields: [
       { name: 'Staff member', value: `${user.name} (<@${user.id}>)`, inline: false },
@@ -75,7 +76,7 @@ export async function requestStaffLoa(formData: FormData): Promise<ActionResult>
   // 1) The staff LOA channel always gets the log copy (shows names, never pings).
   const id = await postMessage(STAFF_LOA_CHANNEL_ID, {
     allowed_mentions: { parse: [] as string[] },
-    embeds: [embedFor(divisions.map((d) => d.label).join(', '))],
+    embeds: [embedFor(divisions.map((d) => d.label).join(' + '))],
   });
   if (!id) {
     lastSent.delete(user.id);
@@ -114,10 +115,15 @@ export async function requestStaffLoa(formData: FormData): Promise<ActionResult>
   );
 
   if (auto) {
+    const dmOk = await dmStaffLoa(
+      user.id,
+      true,
+      `Your LOA (${stamp(startDate)} → ${stamp(endDate)}) was approved automatically.${nicknameOk ? ' [LOA] has been added to your name.' : ''}\n\nBack early? Press the button. Otherwise remove [LOA] from your name when you return.`,
+    );
     return {
       ok: true,
       message: nicknameOk
-        ? 'Your LOA was approved automatically and your nickname has been updated.'
+        ? `Your LOA was approved automatically and your nickname has been updated.${dmOk ? '' : " I couldn't DM you - turn on direct messages from server members."}`
         : 'Your LOA was approved automatically, but I could not change your nickname. Ask a manager to do it.',
     };
   }

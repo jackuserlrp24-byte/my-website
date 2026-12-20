@@ -71,10 +71,14 @@ export default async function ServicesHubPage() {
     {
       code: 'LOA',
       title: 'Leave of Absence',
-      description: 'Submit an LOA. It is checked, authorised or declined, and logged for command.',
-      href: '/dashboard/command/loa',
+      description: 'See who is on leave (open to everyone). Command can submit an LOA, which is checked, authorised or declined and logged.',
+      href: '/dashboard/loa',
       available: true,
       lockedText: '',
+      links: [
+        { label: 'Who is on LOA', hint: 'Open to everyone', href: '/dashboard/loa' },
+        { label: 'Submit an LOA', hint: 'Command only', href: '/dashboard/command/loa' },
+      ],
       bar: 'bg-[#5865F2]',
       badge: 'text-indigo-300 bg-indigo-500/10 border-indigo-500/30',
     },

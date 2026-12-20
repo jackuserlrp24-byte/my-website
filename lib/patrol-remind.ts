@@ -6,6 +6,18 @@ import { PATROL_CHANNEL_ID, parseClock, parsePatrolDate } from '@/lib/patrol-cle
 const LEAD_MS = 5 * 60 * 1000; // ping this long before the patrol starts
 const GRACE_MS = 5 * 60 * 1000; // still send if the scheduler was a little late
 
+/** Late-night (21:00-07:00 UK) reminders are normally pushed like any other. Set PATROL_REMINDER_QUIET_HOURS=on to send them silently instead. */
+const QUIET_HOURS_ON = (process.env.PATROL_REMINDER_QUIET_HOURS ?? 'off').toLowerCase() === 'on';
+
+/** The reminder message. Pings @everyone unless `ping` is false (test patrols). */
+export function patrolReminderPayload(title: string, when: string, ping: boolean, silent = false) {
+  return {
+    content: `${ping ? '@everyone ' : ''}**${title}** ${when}. Start connecting to the server and enjoy your roleplay!`,
+    allowed_mentions: ping ? { parse: ['everyone'] } : { parse: [] as string[] },
+    ...(silent ? { flags: 4096 } : {}), // SUPPRESS_NOTIFICATIONS
+  };
+}
+
 /**
  * Five minutes before a patrol starts, pings everyone in the patrol channel to start connecting.
  * Safe to run every minute: each patrol is only ever reminded once (reminded_at is claimed before sending).
@@ -58,12 +70,8 @@ export async function sendPatrolReminders(): Promise<{ checked: number; sent: nu
     const isTest = /^\[test\]/i.test(p.title || '');
     const minsLeft = Math.max(0, Math.round((startsAt - now) / 60000));
     const when = minsLeft > 0 ? `starts in ${minsLeft} minute${minsLeft === 1 ? '' : 's'}` : 'is starting now';
-    const silent = isLateNightLondon(); // 9pm-7am UK: still tags, but no push / sound
-    const sent = await postMessage(PATROL_CHANNEL_ID, {
-      content: `${isTest ? '' : '@everyone '}**${p.title || 'Patrol'}** ${when}. Start connecting to the server and enjoy your roleplay!`,
-      allowed_mentions: isTest ? { parse: [] } : { parse: ['everyone'] },
-      ...(silent ? { flags: 4096 } : {}), // SUPPRESS_NOTIFICATIONS
-    });
+    const silent = QUIET_HOURS_ON && isLateNightLondon();
+    const sent = await postMessage(PATROL_CHANNEL_ID, patrolReminderPayload(p.title || 'Patrol', when, !isTest, silent));
     if (sent) {
       // Remember the message so it can be deleted when the patrol is deleted or a new one is posted.
       const { error: idErr } = await supabaseAdmin.from('patrols').update({ reminder_message_id: sent }).eq('id', p.id);
