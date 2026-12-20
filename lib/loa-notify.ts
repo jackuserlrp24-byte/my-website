@@ -8,8 +8,9 @@
  *  - It does not rely on lib/discord.ts, so it behaves the same whatever that file does.
  */
 const API = 'https://discord.com/api/v10';
-const TOKEN = process.env.DISCORD_BOT_TOKEN;
-const GUILD_ID = process.env.DISCORD_GUILD_ID;
+// Read lazily: on Cloudflare Workers process.env can be empty when the module first loads, which made every DM fail.
+const getToken = () => process.env.DISCORD_BOT_TOKEN;
+const getGuildId = () => process.env.DISCORD_GUILD_ID;
 
 /** Discord message flag: no push / sound notification for this message. */
 export const SUPPRESS_NOTIFICATIONS = 1 << 12;
@@ -22,7 +23,7 @@ export function isQuietHours(now: Date = new Date()): boolean {
   return hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR;
 }
 
-const headers = () => ({ Authorization: `Bot ${TOKEN}`, 'Content-Type': 'application/json' });
+const headers = () => ({ Authorization: `Bot ${getToken()}`, 'Content-Type': 'application/json' });
 const withQuiet = (payload: Record<string, unknown>) => ({
   ...payload,
   allowed_mentions: { parse: [] },
@@ -46,7 +47,7 @@ async function failure(what: string, res: Response): Promise<SendResult> {
 
 /** DM a member as the bot. Opens the DM channel first, then posts. Never throws. */
 export async function sendLoaDm(userId: string, payload: Record<string, unknown>): Promise<SendResult> {
-  if (!TOKEN) {
+  if (!getToken()) {
     console.error('[loa] DISCORD_BOT_TOKEN is not set - cannot DM');
     return { ok: false, error: 'DISCORD_BOT_TOKEN missing' };
   }
@@ -65,7 +66,7 @@ export async function sendLoaDm(userId: string, payload: Record<string, unknown>
 
 /** Post in a channel (the LOA log). Never throws. */
 export async function postLoaLog(channelId: string, payload: Record<string, unknown>): Promise<SendResult> {
-  if (!TOKEN) return { ok: false, error: 'DISCORD_BOT_TOKEN missing' };
+  if (!getToken()) return { ok: false, error: 'DISCORD_BOT_TOKEN missing' };
   try {
     const res = await fetch(`${API}/channels/${channelId}/messages`, { method: 'POST', headers: headers(), body: JSON.stringify(withQuiet(payload)) });
     if (!res.ok) return failure('posting to the LOA log channel', res);
@@ -93,7 +94,7 @@ const TEAMS: { label: string; env: string; test: RegExp }[] = [
 let roleCache: { at: number; names: Map<string, string> } | null = null;
 async function roleNames(): Promise<Map<string, string>> {
   if (roleCache && Date.now() - roleCache.at < 10 * 60_000) return roleCache.names;
-  const res = await fetch(`${API}/guilds/${GUILD_ID}/roles`, { headers: headers() });
+  const res = await fetch(`${API}/guilds/${getGuildId()}/roles`, { headers: headers() });
   if (!res.ok) throw new Error(`roles HTTP ${res.status}`);
   const names = new Map<string, string>(((await res.json()) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
   roleCache = { at: Date.now(), names };
@@ -102,9 +103,9 @@ async function roleNames(): Promise<Map<string, string>> {
 
 /** "Met Command" / "LAS Command" / "LFB Command" / "Civ Command", or null if they are none of those (or it can't be checked). */
 export async function commandTeamOf(discordId: string): Promise<string | null> {
-  if (!TOKEN || !GUILD_ID) return null;
+  if (!getToken() || !getGuildId()) return null;
   try {
-    const res = await fetch(`${API}/guilds/${GUILD_ID}/members/${discordId}`, { headers: headers() });
+    const res = await fetch(`${API}/guilds/${getGuildId()}/members/${discordId}`, { headers: headers() });
     if (!res.ok) return null;
     const roleIds = ((await res.json()) as { roles?: string[] }).roles ?? [];
     const names = await roleNames();

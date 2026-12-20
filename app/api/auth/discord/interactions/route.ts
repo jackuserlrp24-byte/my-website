@@ -457,7 +457,17 @@ export async function POST(request: Request) {
       }
       const BUTTON_IDS = ['patrol_book_on', 'patrol_not_attending', 'training_attend', 'training_book_on', 'training_not_attending', 'training_cant_make_it'];
       if (!customId || !(BUTTON_IDS.includes(customId) || customId.startsWith('training_cant_make_it:'))) {
-        return NextResponse.json({ type: 4, data: { content: 'Unknown action.', flags: 64 } });
+        console.error('[interactions] unknown button id:', customId, 'message:', body.message?.id);
+        const isLoa = !!customId && /loa/i.test(customId);
+        return NextResponse.json({
+          type: 4,
+          data: {
+            content: isLoa
+              ? `Unknown action (button id: \`${customId}\`). LOAs are now approved or declined automatically when they are submitted on the portal, so this looks like a button from an older LOA message that is no longer handled.`
+              : `Unknown action (button id: \`${customId ?? 'none'}\`).`,
+            flags: 64,
+          },
+        });
       }
 
       // Patrol and training posts share the same roster buttons; only the table differs.

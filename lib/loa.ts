@@ -193,12 +193,12 @@ export async function submitLoa(user: PortalUser, input: LoaInput): Promise<{ ok
   }
 
   if (declineReason) {
-    const { data } = await supabaseAdmin.from('loa_requests').insert({ ...base, status: 'declined', decision_note: declineReason }).select('*').single();
-    if (data) {
-      const row = data as LoaRequest;
-      await logLoa('declined', row, { title: 'LOA declined', lines: [`**${user.name}** asked for an LOA and the portal declined it.`, `**Why:** ${declineReason}`] });
-      await dmLoa(row, 'Your LOA was declined', `${declineReason}\n\nFix it and submit again on the portal (Command > Leave of Absence).`, 'declined');
-    }
+    const { data, error: declineErr } = await supabaseAdmin.from('loa_requests').insert({ ...base, status: 'declined', decision_note: declineReason }).select('*').single();
+    if (declineErr) console.error('Could not save the declined LOA (the member is still told):', declineErr);
+    // Always tell the member and the log, even when the declined row could not be saved.
+    const row = (data ?? { ...base, id: '', status: 'declined', decision_note: declineReason }) as LoaRequest;
+    await logLoa('declined', row, { title: 'LOA declined', lines: [`**${user.name}** asked for an LOA and the portal declined it.`, `**Why:** ${declineReason}`] });
+    await dmLoa(row, 'Your LOA was declined', `${declineReason}\n\nFix it and submit again on the portal (Command > Leave of Absence).`, 'declined');
     return { ok: false, message: `LOA declined: ${declineReason}` };
   }
 
