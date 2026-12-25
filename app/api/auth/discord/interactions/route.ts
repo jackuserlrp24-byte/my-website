@@ -12,6 +12,7 @@ import { isLoaButton, runLoaEnd } from '@/lib/loa-dm';
 import { handleStaffLoaInteraction, isStaffLoaEndButton, runStaffLoaEnd } from '@/lib/staff-loa-interactions';
 import { bookingsClosed } from '@/lib/patrol-embed';
 import { closePatrolBookings } from '@/lib/patrol-close';
+import { handleDevTodo } from '@/lib/dev-todo-interactions';
 import type { Division } from '@/lib/portal-types';
 import type { Training } from '@/lib/portal-types';
 
@@ -431,6 +432,10 @@ export async function POST(request: Request) {
 
     if (body.type === 1) {
       return NextResponse.json({ type: 1 });
+    }
+
+    if ((body.type === 3 || body.type === 5) && body.data?.custom_id?.startsWith('devtodo_')) {
+      return handleDevTodo(body, defer);
     }
 
     if (body.type === 3) {

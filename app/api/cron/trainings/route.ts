@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { sendTrainingReminders } from '@/lib/training-notify';
 import { cleanupTrainings } from '@/lib/training-cleanup';
 
+import { wipeDone } from '@/lib/dev-todo';
+
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -29,6 +31,11 @@ export async function GET(req: Request) {
   } catch (err) {
     console.error('Training cleanup failed:', err);
     out.cleanupError = String((err as Error).message ?? err);
+  }
+  try {
+    await wipeDone(); // clears finished to-dos after 12am UK
+  } catch (err) {
+    console.error('To-do wipe failed:', err);
   }
   return NextResponse.json(out);
 }

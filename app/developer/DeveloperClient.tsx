@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from 'react';
 import TestLab from './TestLab';
+import TodoTab from './TodoTab';
+import ChannelsTab from './ChannelsTab';
 import { useRouter } from 'next/navigation';
 import LocalTime from '@/app/components/LocalTime';
 import { MAINTENANCE_PANELS, defaultMessage, isDefaultMessage, schedulePhase, type MaintenanceEntry, type MaintenanceMode, type MaintenanceSchedule, type MaintenanceState } from '@/lib/maintenance-config';
@@ -204,7 +206,7 @@ function ScheduleTab({ schedule, onResult }: { schedule: MaintenanceSchedule | n
 }
 
 export default function DeveloperClient({ initial, schedule, testChannelId = '' }: { initial: MaintenanceState; schedule: MaintenanceSchedule | null; testChannelId?: string }) {
-  const [tab, setTab] = useState<'switches' | 'schedule' | 'test'>('switches');
+  const [tab, setTab] = useState<'switches' | 'schedule' | 'test' | 'todo' | 'channels'>('switches');
   const [state, setState] = useState<MaintenanceState>(initial);
   const [saved, setSaved] = useState<MaintenanceState>(initial);
   const [result, setResult] = useState<ActionResult | null>(null);
@@ -262,7 +264,7 @@ export default function DeveloperClient({ initial, schedule, testChannelId = '' 
       )}
 
       <div className="flex border-b border-neutral-800">
-        {([['switches', 'Switches'], ['schedule', 'Scheduled maintenance'], ['test', 'Test lab']] as const).map(([k, label]) => (
+        {([['switches', 'Switches'], ['schedule', 'Scheduled maintenance'], ['test', 'Test lab'], ['todo', 'To-do'], ['channels', 'Channels']] as const).map(([k, label]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
@@ -274,6 +276,9 @@ export default function DeveloperClient({ initial, schedule, testChannelId = '' 
       </div>
 
       {tab === 'test' && <TestLab defaultChannelId={testChannelId} />}
+
+      {tab === 'todo' && <TodoTab onResult={setResult} />}
+      {tab === 'channels' && <ChannelsTab onResult={setResult} />}
 
       {tab === 'schedule' && <ScheduleTab schedule={schedule} onResult={setResult} />}
 
