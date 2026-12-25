@@ -32,7 +32,7 @@ export async function createTodo(input: { title: string; category: string; prior
   return run((name) => addTodo(input, name), 'Added to the list.');
 }
 export async function completeTodo(id: string, done: boolean) {
-  return run(() => setDone(id, done), done ? 'Moved to Done.' : 'Moved back to the list.');
+  return run(async () => { await setDone(id, done); }, done ? 'Moved to Done.' : 'Moved back to the list.');
 }
 export async function deleteTodo(id: string) {
   return run(() => removeTodo(id), 'Deleted.');
