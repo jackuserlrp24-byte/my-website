@@ -16,7 +16,8 @@ export default function TodoTab({ onResult }: { onResult: (r: ActionResult) => v
   const [f, setF] = useState(blank);
   const [more, setMore] = useState(false);
   const [busy, start] = useTransition();
-  const load = () => getTodos().then(setTodos).catch((e) => onResult({ ok: false, message: `Could not load the list: ${e.message}` }));
+  const fail = (why: string) => onResult({ ok: false, message: `Could not load the list: ${why}` });
+  const load = () => getTodos().then((r) => ('todos' in r ? setTodos(r.todos) : fail(r.error))).catch((e) => fail(e.message));
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = (fn: () => Promise<ActionResult>, after?: () => void) =>

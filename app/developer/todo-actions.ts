@@ -19,9 +19,14 @@ async function run(fn: (name: string) => Promise<void>, message: string): Promis
   }
 }
 
-export async function getTodos(): Promise<Todo[]> {
-  await developer();
-  return listTodos();
+export async function getTodos(): Promise<{ todos: Todo[] } | { error: string }> {
+  try {
+    await developer();
+    return { todos: await listTodos() };
+  } catch (e) {
+    console.error('To-do list failed to load:', e);
+    return { error: (e as Error).message };
+  }
 }
 export async function createTodo(input: { title: string; category: string; priority: string; details: string }) {
   return run((name) => addTodo(input, name), 'Added to the list.');

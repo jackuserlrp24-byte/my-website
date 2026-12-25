@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { DEVELOPER_ROLE_IDS } from '@/lib/portal';
-import { TODO_DM_USER_ID, addTodo } from '@/lib/dev-todo';
+import { TODO_DM_USER_ID, addTodo, doneMessage, emojis, read, setDone } from '@/lib/dev-todo';
 
 const reply = (content: string) => NextResponse.json({ type: 4, data: { content, flags: 64 } });
 const select = (id: string, label: string, options: [string, string][]) => ({
@@ -11,10 +11,49 @@ const text = (id: string, label: string, style: number, required: boolean, max: 
 });
 
 /** The "Add to list" button and its pop-up. */
-export function handleDevTodo(body: any, defer: (task: () => Promise<void>) => void) {
+export async function handleDevTodo(body: any, defer: (task: () => Promise<void>) => void) {
   const user = body.member?.user ?? body.user;
   const allowed = user?.id === TODO_DM_USER_ID || (body.member?.roles ?? []).some((r: string) => DEVELOPER_ROLE_IDS.includes(r));
   if (!allowed) return reply('Only developers can add to this list.');
+
+  // "Mark done" on a DM: turn that same message into the Done card.
+  if (body.data.custom_id.startsWith('devtodo_complete:')) {
+    defer(async () => {
+      const original = `https://discord.com/api/v10/webhooks/${body.application_id}/${body.token}/messages/@original`;
+      try {
+        const todo = await setDone(body.data.custom_id.split(':')[1], true);
+        await fetch(original, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doneMessage(todo, await emojis())) });
+      } catch (e) {
+        await fetch(`https://discord.com/api/v10/webhooks/${body.application_id}/${body.token}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: `Could not mark that done: ${(e as Error).message}`, flags: 64 }),
+        });
+      }
+    });
+    return NextResponse.json({ type: 6 });
+  }
+
+  if (body.data.custom_id === 'devtodo_done') {
+    const open = (await read()).filter((t) => !t.done_at).slice(0, 25);
+    if (!open.length) return reply('Nothing left to mark done.');
+    return NextResponse.json({ type: 4, data: { flags: 64, content: 'Which one is done?', components: [{ type: 1, components: [
+      { type: 3, custom_id: 'devtodo_pick', options: open.map((t) => ({ value: t.id, label: t.title.slice(0, 100), description: `${t.priority} priority` })) },
+    ] }] } });
+  }
+
+  if (body.data.custom_id === 'devtodo_pick') {
+    defer(async () => {
+      let content = 'Marked as done.';
+      try {
+        await setDone(body.data.values[0], true);
+      } catch (e) {
+        content = `Could not mark that done: ${(e as Error).message}`;
+      }
+      await fetch(`https://discord.com/api/v10/webhooks/${body.application_id}/${body.token}/messages/@original`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, components: [] }),
+      });
+    });
+    return NextResponse.json({ type: 6 });
+  }
 
   if (body.type === 3) {
     return NextResponse.json({
