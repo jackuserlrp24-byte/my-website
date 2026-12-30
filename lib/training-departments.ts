@@ -2,6 +2,8 @@
 // Kept free of imports from lib/portal.ts and lib/departments.ts on purpose (they import this file's neighbours).
 import { BRONZE_ROLE_ID, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, SILVER_ROLE_ID, TRAINER_ROLE_ID } from '@/lib/training-config';
 
+import { LAS_BRONZE_IDS, LAS_SENIOR_IDS } from '@/lib/las-training';
+
 export type TrainingDepartment = 'MET' | 'LAS' | 'LFB' | 'CIV';
 export const TRAINING_DEPARTMENTS: TrainingDepartment[] = ['MET', 'LAS', 'LFB', 'CIV'];
 
@@ -24,7 +26,7 @@ const envList = (v: string | undefined) => (v || '').split(',').map((s) => s.tri
 const DEPT_TRAINER_ROLES: Record<TrainingDepartment, string[]> = {
   // MET: the existing trainer role + Silver / Bronze command.
   MET: ids(TRAINER_ROLE_ID, SILVER_ROLE_ID, BRONZE_ROLE_ID),
-  LAS: ids(LAS_GOLD_ROLE_ID, process.env.DISCORD_LAS_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_LAS_TRAINER_ROLE_ID)),
+  LAS: ids(...LAS_SENIOR_IDS, ...LAS_BRONZE_IDS, LAS_GOLD_ROLE_ID, process.env.DISCORD_LAS_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_LAS_TRAINER_ROLE_ID)),
   LFB: ids(process.env.DISCORD_LFB_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_LFB_TRAINER_ROLE_ID)),
   // CIV: the civilian command role (same one that opens Civilian Command) + optional trainer-only roles.
   CIV: ids(process.env.DISCORD_CIV_COMMAND_ROLE_ID, ...envList(process.env.DISCORD_CIV_TRAINER_ROLE_ID)),

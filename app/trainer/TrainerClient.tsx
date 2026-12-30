@@ -17,7 +17,10 @@ const btnClass =
   'px-4 py-2 bg-[#5865F2] hover:bg-[#4752c4] disabled:opacity-50 text-white text-xs font-mono font-medium uppercase tracking-wider cursor-pointer';
 
 const ROLE_OPTIONS = REQUESTABLE_ROLES.map(({ key, label, group }) => ({ key, label, group }));
-const ROLE_GROUPS = Array.from(new Set(ROLE_OPTIONS.map((r) => r.group)));
+
+/** LAS pages offer the LAS roles, every other page offers the rest. Real Discord names replace the fallbacks. */
+const roleOptions = (dept: TrainingDepartment, names: Record<string, string>) =>
+  ROLE_OPTIONS.filter((r) => r.key.startsWith('las-') === (dept === 'LAS')).map((r) => ({ ...r, label: names[r.key] ?? r.label }));
 
 export interface ManageTraining {
   id: string;
@@ -42,10 +45,10 @@ const divisionInDepartment = (d: Division, dept: TrainingDepartment) => {
 };
 
 /** Tick the roles someone needs before they can book on (and use the room). Shared by "Post" and "Manage". */
-function RequirementPicker({ selected, onChange }: { selected: string[]; onChange: (keys: string[]) => void }) {
+function RequirementPicker({ selected, onChange, options }: { selected: string[]; onChange: (keys: string[]) => void; options: typeof ROLE_OPTIONS }) {
   const [search, setSearch] = useState('');
   const toggle = (key: string) => onChange(selected.includes(key) ? selected.filter((k) => k !== key) : [...selected, key]);
-  const selectable = ROLE_OPTIONS.filter((r) => REQUESTABLE_ROLES.find((x) => x.key === r.key)?.roleId);
+  const selectable = options.filter((r) => REQUESTABLE_ROLES.find((x) => x.key === r.key)?.roleId);
   const groups = Array.from(new Set(selectable.map((r) => r.group)));
   return (
     <div className="space-y-2">
@@ -59,7 +62,7 @@ function RequirementPicker({ selected, onChange }: { selected: string[]; onChang
         <div className="flex flex-wrap gap-1">
           {selected.map((k) => (
             <button type="button" key={k} onClick={() => toggle(k)} title="Click to remove" className="px-2 py-0.5 bg-[#5865F2]/20 border border-[#5865F2]/40 text-[10px] font-mono text-neutral-200 hover:bg-red-500/20 cursor-pointer">
-              {ROLE_OPTIONS.find((o) => o.key === k)?.label ?? k} x
+              {options.find((o) => o.key === k)?.label ?? k} x
             </button>
           ))}
         </div>
@@ -95,6 +98,7 @@ export default function TrainerClient({
   canReview,
   department,
   manage,
+  roleNames,
 }: {
   divisions: Division[];
   requests: RoleRequest[];
@@ -103,7 +107,11 @@ export default function TrainerClient({
   canReview: boolean;
   department: TrainingDepartment;
   manage: ManageTraining[];
+  roleNames: Record<string, string>;
 }) {
+  const options = roleOptions(department, roleNames);
+  const requirementOptions = ROLE_OPTIONS.map((r) => ({ ...r, label: roleNames[r.key] ?? r.label }));
+  const roleGroups = Array.from(new Set(options.map((r) => r.group)));
   const showRoles = canRequestRoles || canReview;
   const [tab, setTab] = useState<'post' | 'manage' | 'roles' | 'bars'>('post');
   const dept = department;
@@ -318,7 +326,7 @@ export default function TrainerClient({
           </div>
           <div className="border border-neutral-800 p-4 space-y-3">
             <h3 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">Requirements</h3>
-            <RequirementPicker selected={requiredKeys} onChange={setRequiredKeys} />
+            <RequirementPicker options={requirementOptions} selected={requiredKeys} onChange={setRequiredKeys} />
           </div>
           <div>
             <label className="block text-[11px] text-neutral-400 mb-1">Training room name</label>
@@ -365,7 +373,7 @@ export default function TrainerClient({
                       <span className="text-neutral-500"> ({new Date(m.starts_at).toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' })} UK)</span>
                     </div>
                   </div>
-                  <RequirementPicker selected={edit.keys} onChange={(keys) => setEdit({ keys })} />
+                  <RequirementPicker options={requirementOptions} selected={edit.keys} onChange={(keys) => setEdit({ keys })} />
                   <div>
                     <label className="block text-[11px] text-neutral-400 mb-1">Training room name</label>
                     <input maxLength={60} value={edit.label} onChange={(e) => setEdit({ label: e.target.value })} className={inputClass} />
@@ -430,14 +438,14 @@ export default function TrainerClient({
                       className="px-2 py-0.5 bg-[#5865F2]/20 border border-[#5865F2]/40 text-[10px] font-mono text-neutral-200 hover:bg-red-500/20 cursor-pointer"
                       title="Click to remove"
                     >
-                      {ROLE_OPTIONS.find((o) => o.key === k)?.label ?? k} x
+                      {options.find((o) => o.key === k)?.label ?? k} x
                     </button>
                   ))}
                 </div>
               )}
               <div className="max-h-72 overflow-y-auto border border-neutral-800 bg-neutral-950 p-2 space-y-3">
-                {ROLE_GROUPS.map((g) => {
-                  const list = ROLE_OPTIONS.filter(
+                {roleGroups.map((g) => {
+                  const list = options.filter(
                     (r) => r.group === g && (!roleSearch.trim() || r.label.toLowerCase().includes(roleSearch.trim().toLowerCase()))
                   );
                   if (list.length === 0) return null;
@@ -477,7 +485,7 @@ export default function TrainerClient({
                     <div className="text-xs text-neutral-300">
                       <span className="font-mono font-bold">{r.target_name || r.target_discord_id}</span>
                       <span className="text-neutral-500"> - </span>
-                      {ROLE_OPTIONS.find((o) => o.key === r.role_key)?.label ?? r.role_key}
+                      {roleNames[r.role_key] ?? ROLE_OPTIONS.find((o) => o.key === r.role_key)?.label ?? r.role_key}
                       <span className="text-neutral-500"> (by {r.requested_by})</span>
                     </div>
                     {canReview && r.status === 'pending' && (

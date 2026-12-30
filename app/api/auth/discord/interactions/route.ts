@@ -2,6 +2,7 @@ import { NextResponse, after } from 'next/server';
 import { verifyKey } from 'discord-interactions';
 import { createClient } from '@supabase/supabase-js';
 import { canReviewRoleRequests, supabaseAdmin } from '@/lib/portal';
+import { isLasSenior } from '@/lib/las-training';
 import { TRAININGS_CHANNEL_ID, editMessage, getGuildMember, sendDm } from '@/lib/discord';
 import { reviewRoleRequest } from '@/lib/role-requests';
 import { reviewAppeal } from '@/lib/appeals';
@@ -28,7 +29,7 @@ const DISCORD_PUBLIC_KEY = process.env.DISCORD_PUBLIC_KEY;
 type Interaction = {
   application_id?: string;
   token?: string;
-  member?: { roles?: string[]; nick?: string; user?: { username?: string; global_name?: string } };
+  member?: { roles?: string[]; nick?: string; user?: { id?: string; username?: string; global_name?: string } };
   message?: { id?: string; embeds?: Record<string, unknown>[] };
 };
 
@@ -211,7 +212,8 @@ async function handleTrainingLeft(body: Interaction & { data?: { values?: string
 }
 
 function handleRoleRequestButton(body: Interaction, customId: string) {
-  if (!canReviewRoleRequests(body.member?.roles ?? [])) {
+  const roles = body.member?.roles ?? [];
+  if (!canReviewRoleRequests(roles) && !isLasSenior(roles)) {
     return reply('Only Silver or Gold Command can approve or deny role requests.');
   }
 
@@ -222,7 +224,7 @@ function handleRoleRequestButton(body: Interaction, customId: string) {
   // Discord wait, the button shows "This interaction failed" even though it worked. So answer straight away
   // (deferred update) and do the work in the background, then edit the request message.
   defer(async () => {
-    const result = await reviewRoleRequest(id, action === 'rolereq_approve', reviewer);
+    const result = await reviewRoleRequest(id, action === 'rolereq_approve', { id: body.member?.user?.id ?? '', name: reviewer, roles });
     if (!result.ok) return followUp(body, result.message);
     await editOriginal(body, roleRequestPayload(result.row, result.label, false));
   });

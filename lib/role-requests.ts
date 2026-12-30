@@ -1,4 +1,5 @@
-import { supabaseAdmin } from '@/lib/portal';
+import { canReviewRole, needsSecondApprover, supabaseAdmin } from '@/lib/portal';
+import { lasRoleNames } from '@/lib/las-role-names';
 import { addGuildRole, postMessage } from '@/lib/discord';
 import { REQUESTABLE_ROLES, ROLE_LOG_CHANNEL_ID } from '@/lib/training-config';
 import type { RoleRequest } from '@/lib/portal-types';
@@ -48,14 +49,19 @@ export async function logRoleRequest(
  * Approves or denies a role request. On approval the bot adds the Discord role to the member.
  * The caller must already have checked the reviewer is gold command / management.
  */
-export async function reviewRoleRequest(id: string, approve: boolean, reviewer: string): Promise<ReviewResult> {
+export async function reviewRoleRequest(id: string, approve: boolean, by: { id: string; name: string; roles: string[] }): Promise<ReviewResult> {
+  const reviewer = by.name;
   const { data } = await supabaseAdmin.from('role_requests').select('*').eq('id', id).maybeSingle();
   if (!data) return { ok: false, message: 'Role request not found.' };
   const row = data as RoleRequest;
   if (row.status !== 'pending') return { ok: false, message: `This request was already ${row.status}.` };
 
   const role = REQUESTABLE_ROLES.find((r) => r.key === row.role_key);
-  const label = role?.label ?? row.role_key;
+  if (!canReviewRole(by.roles, row.role_key)) return { ok: false, message: "You can't approve or deny requests for that role." };
+  if (approve && needsSecondApprover(by.roles, by.id, row.requested_by_id, row.target_discord_id)) {
+    return { ok: false, message: 'Someone else has to approve a request you made, or one that gives you a role.' };
+  }
+  const label = (await lasRoleNames())[row.role_key] ?? role?.label ?? row.role_key;
   let message = approve ? 'Approved.' : 'Denied.';
 
   if (approve && role?.roleId) {

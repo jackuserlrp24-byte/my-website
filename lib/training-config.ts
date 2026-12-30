@@ -1,6 +1,8 @@
 // Role + channel IDs used by trainings and the trainer panel.
 // Set the role IDs in your env (Vercel) so you never have to edit code:
 //   DISCORD_IPP_ROLE_ID, DISCORD_ADVANCED_ROLE_ID, DISCORD_TRAINER_ROLE_ID
+import { LAS_ROLES } from '@/lib/las-training';
+
 export const IPP_ROLE_ID = process.env.DISCORD_IPP_ROLE_ID || '1534127812787703828';
 export const ADVANCED_ROLE_ID = process.env.DISCORD_ADVANCED_ROLE_ID || '1534123913125036093';
 export const TRAINER_ROLE_ID = process.env.DISCORD_TRAINER_ROLE_ID || '';
@@ -149,7 +151,7 @@ export function effectiveRequiredRoleIds(t: { requires_ipp?: boolean; required_r
 export const missingRequiredRoles = (memberRoles: string[], required: string[]) =>
   required.filter((id) => !id || !memberRoles.includes(id));
 
-export const roleLabel = (id: string) => REQUESTABLE_ROLES.find((r) => r.roleId === id)?.label ?? `<@&${id}>`;
+export const roleLabel = (id: string) => REQUESTABLE_ROLES.find((r) => r.roleId === id && !r.key.startsWith('las-'))?.label ?? `<@&${id}>`;
 
 export const requiredRolesMessage = (required: string[]) =>
   `You need ${required.map(roleLabel).join(' + ')} before you can attend this training.`;
@@ -237,6 +239,8 @@ export const REQUESTABLE_ROLES: RequestableRole[] = [
   R('MPS Departments', 'mps-acat', 'MPS | Anti-Corruption & Abuse Team', '1566858721340948641'),
   R('MPS Departments', 'mps-psd', 'MPS | Professional Standards Department', '1559219128559079516'),
   R('MPS Departments', 'mps-ld-hendon', 'MPS | L&D Hendon Instructor', '1567278429446086666'),
+  // LAS roles (lib/las-training.ts). The label is a fallback: the portal shows the Discord role name.
+  ...LAS_ROLES.map((r) => R(r.group, r.key, `${r.group} (${r.roleId.slice(-4)})`, r.roleId)),
   R('Other', 'other', 'Other (management assigns manually)', ''),
 ];
 

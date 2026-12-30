@@ -5,6 +5,8 @@ import { getGuildMember } from '@/lib/discord-member';
 import { isDeptTrainerRoles, trainerDepartments, type TrainingDepartment } from '@/lib/training-departments';
 import { BRONZE_ROLE_ID, DEV_ROLE_ID, FULL_ACCESS_ROLE_IDS, GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, OWNERSHIP_ROLE_IDS, SILVER_ROLE_ID, STAFF_ROLE_ID, hasCommandAccess, hasRoleId, isTrainerRoles } from '@/lib/training-config';
 
+import { LAS_COMMAND_KEYS, isLasKey, isLasSenior, isLasTrainingStaff } from '@/lib/las-training';
+
 export const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -58,6 +60,29 @@ export const canStaffRoles = (roles: string[]) =>
 /** Silver + Gold command, LAS Gold Command (or management) approve / deny role requests. */
 export const canReviewRoleRequests = (roles: string[]) =>
   hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, LAS_GOLD_ROLE_ID) || hasRoleId(roles, SILVER_ROLE_ID) || MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r));
+
+const isLasApprover = (roles: string[]) => isLasSenior(roles) || hasRoleId(roles, LAS_GOLD_ROLE_ID);
+
+/** Roles that let someone request ANY role. LAS rank holders without one of these can only request LAS roles. */
+export const canRequestAnyRole = (roles: string[]) =>
+  MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r)) ||
+  isTrainerRoles(roles) ||
+  [GOLD_ROLE_ID, LAS_GOLD_ROLE_ID, SILVER_ROLE_ID, BRONZE_ROLE_ID].some((id) => hasRoleId(roles, id));
+
+export const canRequestRole = (roles: string[], key: string) => {
+  if (LAS_COMMAND_KEYS.includes(key)) return isLasTrainingStaff(roles) || isLasApprover(roles) || MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r));
+  return canRequestAnyRole(roles) || (isLasKey(key) && isLasTrainingStaff(roles));
+};
+
+export const canReviewRole = (roles: string[], key: string) => {
+  if (MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r))) return true;
+  if (LAS_COMMAND_KEYS.includes(key)) return isLasApprover(roles);
+  return canReviewRoleRequests(roles) || (isLasKey(key) && isLasApprover(roles));
+};
+
+/** LAS Silver / Gold (not management) need someone else to approve requests they made, or that give THEM a role. */
+export const needsSecondApprover = (roles: string[], userId: string, requestedById: string, targetId: string) =>
+  isLasApprover(roles) && !MANAGEMENT_ROLE_IDS.some((r) => roles.includes(r)) && (userId === requestedById || userId === targetId);
 
 /**
  * Developer-only / staff-only accounts: people whose ONLY way into the portal is the Developer role or the Staff role.
@@ -134,14 +159,8 @@ async function loadPortalUser(): Promise<PortalUser | null> {
         hasRoleId(roles, GOLD_ROLE_ID) ||
         hasRoleId(roles, SILVER_ROLE_ID) ||
         hasRoleId(roles, BRONZE_ROLE_ID),
-      canRequestRoles:
-        isManagement ||
-        isTrainerRoles(roles) ||
-        hasRoleId(roles, GOLD_ROLE_ID) ||
-        hasRoleId(roles, LAS_GOLD_ROLE_ID) ||
-        hasRoleId(roles, SILVER_ROLE_ID) ||
-        hasRoleId(roles, BRONZE_ROLE_ID),
-      canReviewRoleRequests: canReviewRoleRequests(roles),
+      canRequestRoles: canRequestAnyRole(roles) || isLasTrainingStaff(roles),
+      canReviewRoleRequests: canReviewRoleRequests(roles) || isLasApprover(roles),
       canStaff: canStaffRoles(roles),
       canSwapHost: isManagement || hasRoleId(roles, GOLD_ROLE_ID) || hasRoleId(roles, LAS_GOLD_ROLE_ID),
       canModerate: isManagement || hasRoleId(roles, GOLD_ROLE_ID),

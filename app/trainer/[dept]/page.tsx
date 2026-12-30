@@ -1,5 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
-import { getPortalUser, supabaseAdmin } from '@/lib/portal';
+import { canReviewRoleRequests, getPortalUser, supabaseAdmin } from '@/lib/portal';
+import { LAS_ROLES } from '@/lib/las-training';
+import { lasRoleNames } from '@/lib/las-role-names';
 import type { Division, RoleRequest, Training, TrainingBar } from '@/lib/portal-types';
 import { REQUESTABLE_ROLES } from '@/lib/training-config';
 import { TRAINING_DEPARTMENTS, asDepartment } from '@/lib/training-departments';
@@ -16,8 +18,14 @@ export default async function TrainerDepartmentPage({ params }: { params: Promis
   if (!user) redirect('/');
   if (!user.isTrainer || !user.trainerDepartments.includes(department)) redirect('/trainer');
 
+  // LAS rank holders without a wider command role only see, and pick from, LAS roles.
+  const lasKeys = LAS_ROLES.map((r) => r.key);
+  const allRequests = () => {
+    const q = supabaseAdmin.from('role_requests').select('*').order('created_at', { ascending: false }).limit(30);
+    return canReviewRoleRequests(user.roles) ? q : q.in('role_key', lasKeys);
+  };
   const requestsQuery = user.canReviewRoleRequests
-    ? supabaseAdmin.from('role_requests').select('*').order('created_at', { ascending: false }).limit(30)
+    ? allRequests()
     : user.canRequestRoles
     ? supabaseAdmin
         .from('role_requests')
@@ -61,6 +69,7 @@ export default async function TrainerDepartmentPage({ params }: { params: Promis
       canRequestRoles={user.canRequestRoles}
       canReview={user.canReviewRoleRequests}
       department={department}
+      roleNames={await lasRoleNames()}
       manage={manage}
     />
   );

@@ -1,7 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getPortalUser, supabaseAdmin } from '@/lib/portal';
+import { canRequestRole, getPortalUser, supabaseAdmin } from '@/lib/portal';
+import { lasRoleNames } from '@/lib/las-role-names';
 import { editMessage, logEmbed, postMessage, sendDm, TRAININGS_CHANNEL_ID } from '@/lib/discord';
 import { logRoleRequest, reviewRoleRequest } from '@/lib/role-requests';
 import { REQUESTABLE_ROLES, ROLE_REQUESTS_CHANNEL_ID } from '@/lib/training-config';
@@ -30,7 +31,9 @@ export async function requestRole(formData: FormData): Promise<ActionResult> {
   if (roleKeys.length > MAX_ROLES_PER_REQUEST) return fail(`You can request up to ${MAX_ROLES_PER_REQUEST} roles at once.`);
   const roles = roleKeys.map((k) => REQUESTABLE_ROLES.find((r) => r.key === k));
   if (roles.some((r) => !r)) return fail('One of the selected roles is not valid.');
+  if (!roleKeys.every((k) => canRequestRole(user.roles, k))) return fail("You can't request one of those roles.");
   if (!reason) return fail('Add a reason or the training they passed.');
+  const lasNames = await lasRoleNames();
 
   // Make sure they are actually in the server and grab their display name.
   let targetName: string | null = null;
@@ -49,7 +52,8 @@ export async function requestRole(formData: FormData): Promise<ActionResult> {
 
   let saved = 0;
   let posted = 0;
-  for (const role of roles as NonNullable<(typeof roles)[number]>[]) {
+  for (const found of roles as NonNullable<(typeof roles)[number]>[]) {
+    const role = { ...found, label: lasNames[found.key] ?? found.label };
     const { data, error } = await supabaseAdmin
       .from('role_requests')
       .insert({
@@ -96,7 +100,7 @@ export async function decideRoleRequest(id: string, approve: boolean): Promise<A
   const user = await getPortalUser();
   if (!user?.canReviewRoleRequests) return fail('Only Silver or Gold Command can approve or deny role requests.');
 
-  const result = await reviewRoleRequest(id, approve, user.name);
+  const result = await reviewRoleRequest(id, approve, user);
   if (!result.ok) return fail(result.message);
 
   // Update the Discord post so the buttons disappear there too.
